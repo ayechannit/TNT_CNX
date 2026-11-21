@@ -186,10 +186,10 @@ async function create(req, res, next) {
          VALUES ($1,$2,$3,$4,$5,$6,${SQL_NOW},$6,${SQL_NOW})`,
         [saleId, String(item.stockId), item.qty, item.price, amount, user]
       );
+      // Don't write item.price back to StockMaster.sellprice: the stock's sell
+      // price is set only on the Stock screen, so a discounted or mistyped
+      // sale line can't change the default price for later sales.
       await changeStockBalance(client, item.stockId, body.branchId, -item.qty);
-      if (item.price > 0) {
-        await client.query(`UPDATE "StockMaster" SET sellprice = $1 WHERE "StockID" = $2`, [item.price, item.stockId]);
-      }
     }
 
     if (paid !== 0) {
@@ -418,10 +418,10 @@ async function update(req, res, next) {
          VALUES ($1,$2,$3,$4,$5,$6,${SQL_NOW},$6,${SQL_NOW})`,
         [id, String(item.stockId), item.qty, item.price, amount, user]
       );
+      // Don't write item.price back to StockMaster.sellprice: the stock's sell
+      // price is set only on the Stock screen, so a discounted or mistyped
+      // sale line can't change the default price for later sales.
       await changeStockBalance(client, item.stockId, body.branchId, -item.qty);
-      if (item.price > 0) {
-        await client.query(`UPDATE "StockMaster" SET sellprice = $1 WHERE "StockID" = $2`, [item.price, item.stockId]);
-      }
     }
 
     if (paid !== 0) {
