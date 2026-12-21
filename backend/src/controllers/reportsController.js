@@ -820,6 +820,46 @@ const REPORTS = {
     },
   },
 
+  stock_adjustment_report: {
+    label: "Stock Adjustment Report",
+    category: "Stock",
+    print: {
+      orientation: "landscape",
+      columns: [
+        { field: "AdjustmentDate", header: "Date", type: "date" },
+        { field: "BranchName", header: "Branch" },
+        { field: "StockCode", header: "Stock Code" },
+        { field: "StockName", header: "Stock Name" },
+        { field: "CategoryName", header: "Category" },
+        { field: "CurrentQty", header: "Qty Before", type: "int" },
+        { field: "AdjustedQty", header: "Qty After", type: "int" },
+        { field: "DiffQty", header: "Difference", type: "int" },
+      ],
+      totals: ["DiffQty"],
+    },
+    params: [
+      { name: "fromDate", type: "date", required: true },
+      { name: "toDate", type: "date", required: true },
+      { name: "branchId", type: "branch", required: false },
+      { name: "stockCode", type: "text", required: false },
+    ],
+    build(q) {
+      return {
+        text: `SELECT a."AdjustmentDate", b.branchname AS "BranchName", sm."StockCode", sm."StockName", cat."CategoryName",
+                a."CurrentQty", a."AdjustedQty", (a."AdjustedQty" - a."CurrentQty") AS "DiffQty"
+         FROM "Adjustment" a
+         JOIN "StockMaster" sm ON a."StockID" = sm."StockID"
+         LEFT JOIN "CategoryMaster" cat ON sm."CategoryID" = cat."CategoryID"
+         LEFT JOIN "Branch" b ON a."BranchID" = b.id
+         WHERE a."AdjustmentDate"::date BETWEEN $1::date AND $2::date
+           AND ($3::int IS NULL OR a."BranchID" = $3::int)
+           AND ($4::text IS NULL OR sm."StockCode" ILIKE '%' || $4 || '%' OR sm."StockName" ILIKE '%' || $4 || '%' OR sm."Barcode" = $4)
+         ORDER BY a."AdjustmentDate", a."AdjustmentID" LIMIT ${ROW_LIMIT}`,
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId", null), opt(q, "stockCode", null)],
+      };
+    },
+  },
+
   // ---------- Expenses / Profit ----------
   expense_report: {
     label: "Expense Report (Detail)",
