@@ -32,6 +32,7 @@ const SCREEN_PERMISSIONS = [
 const REPORT_PERMISSIONS = [
   { key: "FrmSaleReport", label: "Sale Report" },
   { key: "FrmPurchaseReport", label: "Purchase Report" },
+  { key: "FrmStockAdjustReport", label: "Stock Adjustment Report" },
 ];
 
 const OTHER_PERMISSIONS = [

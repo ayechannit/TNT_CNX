@@ -1,5 +1,6 @@
 const pool = require("../db/pool");
 const { SQL_NOW } = require("../lib/localTime");
+const { heldPerms, isSuperuser } = require("../middleware/requireScreen");
 
 // Reporting layer ported from the ~45 legacy R_* stored procedures.
 //
@@ -823,6 +824,8 @@ const REPORTS = {
   stock_adjustment_report: {
     label: "Stock Adjustment Report",
     category: "Stock",
+    // Only users given this permission (or superusers) see this report.
+    perm: "FrmStockAdjustReport",
     print: {
       orientation: "landscape",
       columns: [
@@ -1155,15 +1158,33 @@ const REPORTS = {
   },
 };
 
-function list(req, res) {
-  const data = Object.entries(REPORTS).map(([key, r]) => ({ key, label: r.label, category: r.category, params: r.params, print: r.print }));
-  res.json({ data });
+// A report with a `perm` is shown only to superusers and users holding that
+// formname; every other report is open to anyone who can reach Reports.
+async function allowedFor(user) {
+  const held = await heldPerms(user.userId);
+  const superuser = isSuperuser(user, held);
+  return (r) => !r.perm || superuser || held.has(r.perm);
+}
+
+async function list(req, res, next) {
+  try {
+    const allowed = await allowedFor(req.user);
+    const data = Object.entries(REPORTS)
+      .filter(([, r]) => allowed(r))
+      .map(([key, r]) => ({ key, label: r.label, category: r.category, params: r.params, print: r.print }));
+    res.json({ data });
+  } catch (err) {
+    next(err);
+  }
 }
 
 async function run(req, res, next) {
   const report = REPORTS[req.params.key];
   if (!report) return res.status(404).json({ error: "Unknown report" });
   try {
+    if (!(await allowedFor(req.user))(report)) {
+      return res.status(403).json({ error: "You do not have permission to view this report." });
+    }
     const { text, values } = report.build(req.query);
     const { rows } = await pool.query(text, values);
     // Every report query ends in LIMIT ROW_LIMIT, so hitting exactly that

@@ -13,7 +13,7 @@ const SCREEN_PERMS = new Set([
   "FrmSaleReturn", "FrmSaleReturnList",
   "FrmStock", "FrmStockBalance",
   "FrmUser", "FrmUserRole",
-  "FrmReport", "FrmSaleReport", "FrmPurchaseReport",
+  "FrmReport", "FrmSaleReport", "FrmPurchaseReport", "FrmStockAdjustReport",
   "FrmExpense", "FrmExpenseType",
   "FrmCategory", "FrmSupplier", "FrmCustomer", "FrmBranch",
 ]);
@@ -28,6 +28,12 @@ const SCREEN_PERMS = new Set([
 function isSuperuser(user, held) {
   if (user && String(user.userName || "").toLowerCase() === "admin") return true;
   return ![...SCREEN_PERMS].some((p) => held.has(p));
+}
+
+// The formnames this user holds.
+async function heldPerms(userId) {
+  const { rows } = await pool.query(`SELECT formname FROM "UserRole" WHERE userid = $1`, [userId]);
+  return new Set(rows.map((r) => r.formname));
 }
 
 // Gates a whole screen's routes: the user must be a superuser, or hold at least
@@ -48,11 +54,7 @@ function requireScreen(allowed = []) {
       const user = req.user;
       if (!user || !user.userId) return res.status(401).json({ error: "Not authenticated" });
 
-      const { rows } = await pool.query(
-        `SELECT formname FROM "UserRole" WHERE userid = $1`,
-        [user.userId]
-      );
-      const held = new Set(rows.map((r) => r.formname));
+      const held = await heldPerms(user.userId);
 
       if (isSuperuser(user, held)) return next();
       if (allowedList.some((p) => held.has(p))) return next();
@@ -83,3 +85,4 @@ module.exports = requireScreen;
 module.exports.requireScreenForWrites = requireScreenForWrites;
 module.exports.SCREEN_PERMS = SCREEN_PERMS;
 module.exports.isSuperuser = isSuperuser;
+module.exports.heldPerms = heldPerms;

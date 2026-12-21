@@ -56,7 +56,7 @@ const SCREEN_PERMS = [
   "FrmSaleReturn", "FrmSaleReturnList",
   "FrmStock", "FrmStockBalance",
   "FrmUser", "FrmUserRole",
-  "FrmReport", "FrmSaleReport", "FrmPurchaseReport",
+  "FrmReport", "FrmSaleReport", "FrmPurchaseReport", "FrmStockAdjustReport",
   "FrmExpense", "FrmExpenseType",
   "FrmCategory", "FrmSupplier", "FrmCustomer", "FrmBranch",
 ];

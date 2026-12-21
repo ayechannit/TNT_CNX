@@ -72,7 +72,7 @@ const CATEGORIES = [
     key: "reports",
     label: "Reports",
     tabs: [
-      { key: "reports", label: "Reports", component: ReportsPage, perm: ["FrmReport", "FrmSaleReport", "FrmPurchaseReport"] },
+      { key: "reports", label: "Reports", component: ReportsPage, perm: ["FrmReport", "FrmSaleReport", "FrmPurchaseReport", "FrmStockAdjustReport"] },
     ],
   },
 ];

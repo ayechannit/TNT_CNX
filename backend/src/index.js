@@ -61,7 +61,7 @@ app.use("/api/stock-adjustments", requireScreen(["FrmStockAdjust"]), stockAdjust
 app.use("/api/transfers", requireScreen(["FrmTransfer", "FrmTransferList"]), transferRoutes);
 app.use("/api/returns", requireScreen(["FrmReturn", "FrmReturnList"]), returnRoutes);
 app.use("/api/sale-returns", requireScreen(["FrmSaleReturn", "FrmSaleReturnList"]), saleReturnRoutes);
-app.use("/api/reports", requireScreen(["FrmReport", "FrmSaleReport", "FrmPurchaseReport"]), reportsRoutes);
+app.use("/api/reports", requireScreen(["FrmReport", "FrmSaleReport", "FrmPurchaseReport", "FrmStockAdjustReport"]), reportsRoutes);
 
 app.use((err, req, res, next) => {
   console.error(err);
