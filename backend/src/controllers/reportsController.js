@@ -133,9 +133,13 @@ const REPORTS = {
          FROM "SaleHdr" h JOIN "SaleDtl" d ON h."SaleID" = d."SaleHDRID"
          JOIN "StockMaster" s ON d."StockCode"::int = s."StockID"
          JOIN "CategoryMaster" c ON s."CategoryID" = c."CategoryID"
-         JOIN "UserMaster" u ON u."UserID" = h."CreateUser"::int
+         -- CreateUser is the old numeric UserID for Windows-app sales, but
+         -- the user NAME for sales made in this web app; match either. A
+         -- bare ::int cast crashed the report on any web sale.
+         LEFT JOIN "UserMaster" u ON u."UserID"::text = h."CreateUser" OR u."UserName" = h."CreateUser"
          WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3
-           AND ($4 = '' OR h."CreateUser" = $4)
+           AND ($4 = '' OR h."CreateUser" = $4
+                OR h."CreateUser" = (SELECT "UserName" FROM "UserMaster" WHERE "UserID"::text = $4))
          GROUP BY s."StockCode", s."StockName", d."Price", c."CategoryName", u."RealName"
          ORDER BY s."StockName" LIMIT ${ROW_LIMIT}`,
         values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId"), cashier],
