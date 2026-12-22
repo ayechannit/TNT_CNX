@@ -16,7 +16,8 @@ export default function SaleDetailModal({ sale, onClose }) {
   const ageText = String(sale.Age ?? "").trim();
   const age = /^\d+$/.test(ageText) ? `${ageText}yrs` : ageText;
   const delivery = o.deliverydate ? `${fmtDate(o.deliverydate)} ${fmtTime(o.deliverydate, true)}` : "";
-  const soldBy = sale.CreateUser && sale.CreateUser !== "web" ? sale.CreateUser : "";
+  // The sale's sales person (migration 009); older sales show who saved them.
+  const soldBy = sale.SalesPersonName || (sale.CreateUser && sale.CreateUser !== "web" ? sale.CreateUser : "");
 
   const rxRow = (label, od, os) => (
     <tr>
@@ -55,7 +56,11 @@ export default function SaleDetailModal({ sale, onClose }) {
             <div className="slip-rx">
               <table>
                 {rxHead}
-                <tbody>{rxRow("Sphere", o.sphereod, o.sphereos)}{rxRow("Cylinder", o.cylinderod, o.cylinderos)}</tbody>
+                <tbody>
+                  {rxRow("Sphere", o.sphereod, o.sphereos)}
+                  {rxRow("Cylinder", o.cylinderod, o.cylinderos)}
+                  {o.addpower && <tr><td className="rx-lbl">ADD</td><td colSpan={2}>{o.addpower}</td></tr>}
+                </tbody>
               </table>
               <table>
                 {rxHead}
@@ -96,7 +101,7 @@ export default function SaleDetailModal({ sale, onClose }) {
             <table className="slip-sum">
               <tbody>
                 <tr><td>Total Amount:</td><td>{money(gross)}</td></tr>
-                <tr><td>Discount:</td><td>{money(sale.Discount)}</td></tr>
+                <tr><td>Discount{sale.PromotionCode ? ` (${sale.PromotionCode})` : ""}:</td><td>{money(sale.Discount)}</td></tr>
                 <tr><td>Tax:</td><td>{money(sale.Tax)}</td></tr>
                 <tr className="net"><td>Net Amount:</td><td>{money(sale.TotalAmount)}</td></tr>
                 <tr className="net"><td>Paid Amount:</td><td>{money(sale.Paid)}</td></tr>

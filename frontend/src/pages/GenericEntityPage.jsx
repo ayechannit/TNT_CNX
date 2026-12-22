@@ -18,7 +18,7 @@ import "./StockPage.css";
  *   entityPath: API path segment, e.g. "categories"
  *   idField: primary key field name, e.g. "CategoryID"
  *   title: page heading
- *   columns: [{ key, label }] shown in the list table
+ *   columns: [{ key, label, format? }] shown in the list table (format(value, row) -> text)
  *   fields: [{ key, label, type }] shown in the form (type: text | number | select)
  *     select fields need `options: [{value,label}]` or `optionsKey` to look up from state
  *   deletePermission: UserRole formname that shows the Delete button (soft delete;
@@ -182,7 +182,7 @@ export default function GenericEntityPage({ entityPath, idField, title, columns,
                 className={form[idField] === row[idField] ? "selected" : ""}
                 onClick={() => selectRow(row)}
               >
-                {columns.map((c) => <td key={c.key}>{String(row[c.key] ?? "")}</td>)}
+                {columns.map((c) => <td key={c.key}>{c.format ? c.format(row[c.key], row) : String(row[c.key] ?? "")}</td>)}
               </tr>
             ))}
           </tbody>

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { api } from "../api/client";
 import SearchableSelect from "../components/SearchableSelect";
+import AsyncSearchableSelect from "../components/AsyncSearchableSelect";
 import { printReportTable, printStatementReport } from "../lib/printReport";
 import { isNumericType, formatValue, formatSum, formatSignedSum, sumFields, groupRowsBy } from "../lib/reportFormat";
 import { todayStr } from "../lib/today";
@@ -37,6 +38,9 @@ export default function ReportsPage() {
   const [branches, setBranches] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [categories, setCategories] = useState([]);
+  const [salesPersons, setSalesPersons] = useState([]);
+  // Chosen customer per "customer" filter: { value, label } (searched as you type).
+  const [customerPicks, setCustomerPicks] = useState({});
   const [params, setParams] = useState({});
   const [rows, setRows] = useState(null);
   const [truncated, setTruncated] = useState(false);
@@ -54,6 +58,7 @@ export default function ReportsPage() {
     api.listEntity("branches", { pageSize: 1000 }).then((r) => setBranches(r.data)).catch(() => {});
     api.listEntity("suppliers", { pageSize: 1000 }).then((r) => setSuppliers(r.data)).catch(() => {});
     api.getCategories().then((data) => setCategories(data)).catch(() => {});
+    api.listEntity("sales-persons", { pageSize: 1000 }).then((r) => setSalesPersons(r.data)).catch(() => {});
   }, []);
 
   const categoryList = useMemo(() => [...new Set(reports.map((r) => r.category))], [reports]);
@@ -71,6 +76,7 @@ export default function ReportsPage() {
       else defaults[p.name] = "";
     });
     setParams(defaults);
+    setCustomerPicks({});
     setRows(null);
     setError("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -111,6 +117,8 @@ export default function ReportsPage() {
     if (p.type === "branch") return branches.find((b) => String(b.id) === String(value))?.branchname || value;
     if (p.type === "supplier") return suppliers.find((s) => String(s.SupplierID) === String(value))?.SupplierName || value;
     if (p.type === "category") return categories.find((c) => String(c.CategoryID) === String(value))?.CategoryName || value;
+    if (p.type === "salesPerson") return salesPersons.find((sp) => String(sp.SalesPersonID) === String(value))?.Name || value;
+    if (p.type === "customer") return customerPicks[p.name]?.label || value;
     return value;
   }
 
@@ -199,6 +207,27 @@ export default function ReportsPage() {
           {!p.required && <option value="">All</option>}
           {p.options.map((o) => <option key={o} value={o}>{o}</option>)}
         </select>
+      );
+    }
+    if (p.type === "salesPerson") {
+      return (
+        <SearchableSelect
+          value={value}
+          onChange={(v) => setParam(p.name, v)}
+          options={salesPersons.map((sp) => ({ value: sp.SalesPersonID, label: sp.Status === "inactive" ? `${sp.Name} (inactive)` : sp.Name }))}
+          placeholder="All sales persons"
+        />
+      );
+    }
+    if (p.type === "customer") {
+      return (
+        <AsyncSearchableSelect
+          placeholder="Search a customer by name, phone, or member ID..."
+          selected={customerPicks[p.name] || null}
+          onChange={(opt) => { setCustomerPicks((c) => ({ ...c, [p.name]: opt })); setParam(p.name, opt ? opt.value : ""); }}
+          loadOptions={(q) => api.listEntity("customers", { q, pageSize: 20 }).then((r) =>
+            r.data.map((c) => ({ value: c.PatientID, label: [c.PatientName, c.PhoneNo, c.memberID && `Member ${c.memberID}`].filter(Boolean).join(" - ") })))}
+        />
       );
     }
     if (p.type === "stock") {

@@ -3,6 +3,7 @@ const { SQL_NOW, localToday } = require("../lib/localTime");
 const { changeStockBalance, itemErrors } = require("../lib/stockBalance");
 const { parsePagination } = require("../lib/pagination");
 const { sessionUser, flagRows, unflag, RestoreError } = require("../lib/softDelete");
+const { PromotionError, applyPromotion, lineDiscount, promotionItems } = require("../lib/promotion");
 
 // Replicates Gen_NewSaleId: BranchNo + "_S" + YYYYMMDD + 4-digit sequence,
 // where the sequence is a running count of tracking rows in SaleNumberGenerator
@@ -99,8 +100,10 @@ async function list(req, res, next) {
 async function getById(req, res, next) {
   try {
     const { rows } = await pool.query(
-      `SELECT h.*, p."PatientName", p."Age", p."PhoneNo", p."memberID" FROM "SaleHdr" h
+      `SELECT h.*, p."PatientName", p."Age", p."PhoneNo", p."memberID", sp."Name" AS "SalesPersonName"
+       FROM "SaleHdr" h
        LEFT JOIN "PatientMaster" p ON h."PatientID" = p."PatientID"
+       LEFT JOIN "SalesPerson" sp ON sp."SalesPersonID" = h."SalesPersonID"
        WHERE h."SaleID" = $1`,
       [req.params.id]
     );
@@ -120,7 +123,20 @@ async function getById(req, res, next) {
     );
     const opticRes = await pool.query(`SELECT * FROM "OpticSale" WHERE salehdrid = $1`, [req.params.id]);
 
-    res.json({ ...rows[0], items: detailRes.rows, optic: opticRes.rows[0] || null });
+    // The promotion it was sold under (kept even if the promotion was later
+    // deleted), so editing re-applies the same promotion.
+    let PromotionCode = null;
+    let promotionItemsList = [];
+    if (rows[0].PromotionID) {
+      const promo = await pool.query(`SELECT "Code" FROM "Promotion" WHERE "PromotionID" = $1`, [rows[0].PromotionID]);
+      PromotionCode = promo.rows[0]?.Code ?? null;
+      promotionItemsList = await promotionItems(pool, rows[0].PromotionID);
+    }
+
+    res.json({
+      ...rows[0], PromotionCode, promotionItems: promotionItemsList,
+      items: detailRes.rows, optic: opticRes.rows[0] || null,
+    });
   } catch (err) {
     next(err);
   }
@@ -135,6 +151,93 @@ function validate(body) {
   return errors;
 }
 
+// A request that can't be saved as sent (answered 400 with its message).
+class SaleInputError extends Error {}
+
+// Who sold it (migration 009). A branch with any active sales person must
+// name one on each sale; a branch with none yet can still sell (so the
+// shop isn't blocked before its list is set up). Returns the id or null;
+// throws SaleInputError when it's missing or unknown.
+async function salesPersonFor(client, body) {
+  const id = body.salesPersonId ? Number(body.salesPersonId) : null;
+  if (id) {
+    const { rows } = await client.query(
+      `SELECT 1 FROM "SalesPerson" WHERE "SalesPersonID" = $1 AND NOT "IsDeleted"`, [id]);
+    if (rows.length === 0) throw new SaleInputError("That sales person no longer exists. Choose another.");
+    return id;
+  }
+  const { rows } = await client.query(
+    `SELECT 1 FROM "SalesPerson"
+      WHERE NOT "IsDeleted" AND COALESCE("Status", 'active') <> 'inactive'
+        AND ("BranchID" IS NULL OR "BranchID" = $1) LIMIT 1`,
+    [body.branchId]
+  );
+  if (rows.length) throw new SaleInputError("Please choose the Sales Person.");
+  return null;
+}
+
+// Works out a sale's money from the request: a promotion (migration 010)
+// replaces the typed discount with its own.
+function totalsFor(body, promo) {
+  const discount = promo ? promo.discount : Number(body.discount) || 0;
+  const tax = Number(body.tax) || 0;
+  const itemsTotal = body.items.reduce((sum, it) => sum + Number(it.qty) * Number(it.price), 0);
+  const totalAmount = itemsTotal - discount + tax;
+  const paid = Number(body.paid) || 0;
+  const leftover = totalAmount - paid;
+  const status = leftover > 0 ? "LEFTOVER" : "PAID";
+  return { discount, tax, totalAmount, paid, leftover, status };
+}
+
+// Writes a sale's optic row, lines (each with its promotion discount) and
+// payments, and takes the items out of stock. Shared by create and update.
+async function writeSaleContents(client, { saleId, saleCode, saleDate, body, user, promo, totals }) {
+  if (body.optic) {
+    const o = body.optic;
+    await client.query(
+      `INSERT INTO "OpticSale"
+        (salehdrid, memberid, deliverydate, sphereod, sphereos, cylinderod, cylinderos,
+         axisod, axisos, prismod, prismos, pdmm, addpower, status, createuser, updateuser, branchid)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15,$16)`,
+      [saleId, o.memberid || null, o.deliverydate || null, o.sphereod || null, o.sphereos || null,
+        o.cylinderod || null, o.cylinderos || null, o.axisod || null, o.axisos || null,
+        o.prismod || null, o.prismos || null, o.pdmm || null, o.addpower || null,
+        o.deliver ? "deliver" : "finish", user, body.branchId]
+    );
+  }
+
+  for (const item of body.items) {
+    const amount = Number(item.qty) * Number(item.price);
+    const rule = promo && promo.rules.get(Number(item.stockId));
+    const lineOff = rule ? lineDiscount(rule.type, rule.value, item.price, item.qty) : 0;
+    await client.query(
+      `INSERT INTO "SaleDtl"
+        ("SaleHDRID","StockCode","Qty","Price","Amount","Discount","CreateUser","CreateDate","UpdateUser","UpdateDate")
+       VALUES ($1,$2,$3,$4,$5,$6,$7,${SQL_NOW},$7,${SQL_NOW})`,
+      [saleId, String(item.stockId), item.qty, item.price, amount, lineOff, user]
+    );
+    // Don't write item.price back to StockMaster.sellprice: the stock's sell
+    // price is set only on the Stock screen, so a discounted or mistyped
+    // sale line can't change the default price for later sales.
+    await changeStockBalance(client, item.stockId, body.branchId, -item.qty);
+  }
+
+  if (totals.paid !== 0) {
+    await client.query(
+      `INSERT INTO "Payment" (code, paymentdate, paidamount, tablename, createuser, createdate, branchid)
+       VALUES ($1,$2,$3,'SALE',$4,${SQL_NOW},$5)`,
+      [saleCode, saleDate, totals.paid, user, body.branchId]
+    );
+  }
+  if (totals.leftover > 0) {
+    await client.query(
+      `INSERT INTO "Payment" (code, paymentdate, paidamount, tablename, createuser, createdate, branchid)
+       VALUES ($1,$2,$3,'SALEDEBIT',$4,${SQL_NOW},$5)`,
+      [saleCode, saleDate, totals.leftover, user, body.branchId]
+    );
+  }
+}
+
 async function create(req, res, next) {
   const body = req.body;
   const errors = validate(body);
@@ -145,75 +248,33 @@ async function create(req, res, next) {
     await client.query("BEGIN");
 
     const saleDate = body.saleDate || localToday();
-    const user = (req.user && req.user.userName) || body.user || "web";
-    const discount = Number(body.discount) || 0;
-    const tax = Number(body.tax) || 0;
-    const itemsTotal = body.items.reduce((sum, it) => sum + Number(it.qty) * Number(it.price), 0);
-    const totalAmount = itemsTotal - discount + tax;
-    const paid = Number(body.paid) || 0;
-    const leftover = totalAmount - paid;
-    const status = leftover > 0 ? "LEFTOVER" : "PAID";
+    const user = sessionUser(req);
+    const salesPersonId = await salesPersonFor(client, body);
+    const promo = await applyPromotion(client, body, saleDate, null);
+    const totals = totalsFor(body, promo);
 
     const saleCode = await generateSaleCode(client, body.branchId, saleDate);
 
     const hdrRes = await client.query(
       `INSERT INTO "SaleHdr"
         ("SaleCode","SaleDate","PatientID","Discount","Tax","TotalAmount","Paid","LeftOver","Note",
-         "Status","CreateUser","CreateDate","UpdateUser","UpdateDate","BranchID")
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,${SQL_NOW},$11,${SQL_NOW},$12)
+         "Status","CreateUser","CreateDate","UpdateUser","UpdateDate","BranchID","SalesPersonID","PromotionID")
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,${SQL_NOW},$11,${SQL_NOW},$12,$13,$14)
        RETURNING "SaleID"`,
-      [saleCode, saleDate, body.patientId, discount, tax, totalAmount, paid, leftover,
-        body.note || null, status, user, body.branchId]
+      [saleCode, saleDate, body.patientId, totals.discount, totals.tax, totals.totalAmount, totals.paid, totals.leftover,
+        body.note || null, totals.status, user, body.branchId, salesPersonId, promo ? promo.promotionId : null]
     );
     const saleId = hdrRes.rows[0].SaleID;
 
-    if (body.optic) {
-      const o = body.optic;
-      await client.query(
-        `INSERT INTO "OpticSale"
-          (salehdrid, memberid, deliverydate, sphereod, sphereos, cylinderod, cylinderos,
-           axisod, axisos, prismod, prismos, pdmm, status, createuser, updateuser, branchid)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14,$15)`,
-        [saleId, o.memberid || null, o.deliverydate || null, o.sphereod || null, o.sphereos || null,
-          o.cylinderod || null, o.cylinderos || null, o.axisod || null, o.axisos || null,
-          o.prismod || null, o.prismos || null, o.pdmm || null,
-          o.deliver ? "deliver" : "finish", user, body.branchId]
-      );
-    }
-
-    for (const item of body.items) {
-      const amount = Number(item.qty) * Number(item.price);
-      await client.query(
-        `INSERT INTO "SaleDtl"
-          ("SaleHDRID","StockCode","Qty","Price","Amount","CreateUser","CreateDate","UpdateUser","UpdateDate")
-         VALUES ($1,$2,$3,$4,$5,$6,${SQL_NOW},$6,${SQL_NOW})`,
-        [saleId, String(item.stockId), item.qty, item.price, amount, user]
-      );
-      // Don't write item.price back to StockMaster.sellprice: the stock's sell
-      // price is set only on the Stock screen, so a discounted or mistyped
-      // sale line can't change the default price for later sales.
-      await changeStockBalance(client, item.stockId, body.branchId, -item.qty);
-    }
-
-    if (paid !== 0) {
-      await client.query(
-        `INSERT INTO "Payment" (code, paymentdate, paidamount, tablename, createuser, createdate, branchid)
-         VALUES ($1,$2,$3,'SALE',$4,${SQL_NOW},$5)`,
-        [saleCode, saleDate, paid, user, body.branchId]
-      );
-    }
-    if (leftover > 0) {
-      await client.query(
-        `INSERT INTO "Payment" (code, paymentdate, paidamount, tablename, createuser, createdate, branchid)
-         VALUES ($1,$2,$3,'SALEDEBIT',$4,${SQL_NOW},$5)`,
-        [saleCode, saleDate, leftover, user, body.branchId]
-      );
-    }
+    await writeSaleContents(client, { saleId, saleCode, saleDate, body, user, promo, totals });
 
     await client.query("COMMIT");
+    const { totalAmount, paid, leftover, status } = totals;
     res.status(201).json({ saleId, saleCode, totalAmount, paid, leftover, status });
   } catch (err) {
     await client.query("ROLLBACK");
+    if (err instanceof PromotionError) return res.status(err.status).json({ error: err.message });
+    if (err instanceof SaleInputError) return res.status(400).json({ error: err.message });
     next(err);
   } finally {
     client.release();
@@ -381,6 +442,13 @@ async function update(req, res, next) {
       return res.status(400).json({ error: "This sale has a sale return. Delete the sale return first." });
     }
 
+    const saleDate = body.saleDate || localToday();
+    const user = sessionUser(req);
+    const salesPersonId = await salesPersonFor(client, body);
+    // Before the old lines go: keeps the promotion this sale already has.
+    const promo = await applyPromotion(client, body, saleDate, id);
+    const totals = totalsFor(body, promo);
+
     const oldItemsRes = await client.query(`SELECT "StockCode","Qty" FROM "SaleDtl" WHERE "SaleHDRID" = $1`, [id]);
     for (const d of oldItemsRes.rows) {
       await changeStockBalance(client, d.StockCode, existing.BranchID, d.Qty);
@@ -391,73 +459,25 @@ async function update(req, res, next) {
     await client.query(`DELETE FROM "OpticSale" WHERE salehdrid = $1`, [id]);
     await client.query(`DELETE FROM "Payment" WHERE code = $1`, [existing.SaleCode]);
 
-    const saleDate = body.saleDate || localToday();
-    const user = (req.user && req.user.userName) || body.user || "web";
-    const discount = Number(body.discount) || 0;
-    const tax = Number(body.tax) || 0;
-    const itemsTotal = body.items.reduce((sum, it) => sum + Number(it.qty) * Number(it.price), 0);
-    const totalAmount = itemsTotal - discount + tax;
-    const paid = Number(body.paid) || 0;
-    const leftover = totalAmount - paid;
-    const status = leftover > 0 ? "LEFTOVER" : "PAID";
-
     await client.query(
       `UPDATE "SaleHdr" SET
         "SaleDate" = $1, "PatientID" = $2, "Discount" = $3, "Tax" = $4, "TotalAmount" = $5,
         "Paid" = $6, "LeftOver" = $7, "Note" = $8, "Status" = $9, "UpdateUser" = $10, "UpdateDate" = ${SQL_NOW},
-        "BranchID" = $11
-       WHERE "SaleID" = $12`,
-      [saleDate, body.patientId, discount, tax, totalAmount, paid, leftover,
-        body.note || null, status, user, body.branchId, id]
+        "BranchID" = $11, "SalesPersonID" = $12, "PromotionID" = $13
+       WHERE "SaleID" = $14`,
+      [saleDate, body.patientId, totals.discount, totals.tax, totals.totalAmount, totals.paid, totals.leftover,
+        body.note || null, totals.status, user, body.branchId, salesPersonId, promo ? promo.promotionId : null, id]
     );
 
-    if (body.optic) {
-      const o = body.optic;
-      await client.query(
-        `INSERT INTO "OpticSale"
-          (salehdrid, memberid, deliverydate, sphereod, sphereos, cylinderod, cylinderos,
-           axisod, axisos, prismod, prismos, pdmm, status, createuser, updateuser, branchid)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14,$15)`,
-        [id, o.memberid || null, o.deliverydate || null, o.sphereod || null, o.sphereos || null,
-          o.cylinderod || null, o.cylinderos || null, o.axisod || null, o.axisos || null,
-          o.prismod || null, o.prismos || null, o.pdmm || null,
-          o.deliver ? "deliver" : "finish", user, body.branchId]
-      );
-    }
-
-    for (const item of body.items) {
-      const amount = Number(item.qty) * Number(item.price);
-      await client.query(
-        `INSERT INTO "SaleDtl"
-          ("SaleHDRID","StockCode","Qty","Price","Amount","CreateUser","CreateDate","UpdateUser","UpdateDate")
-         VALUES ($1,$2,$3,$4,$5,$6,${SQL_NOW},$6,${SQL_NOW})`,
-        [id, String(item.stockId), item.qty, item.price, amount, user]
-      );
-      // Don't write item.price back to StockMaster.sellprice: the stock's sell
-      // price is set only on the Stock screen, so a discounted or mistyped
-      // sale line can't change the default price for later sales.
-      await changeStockBalance(client, item.stockId, body.branchId, -item.qty);
-    }
-
-    if (paid !== 0) {
-      await client.query(
-        `INSERT INTO "Payment" (code, paymentdate, paidamount, tablename, createuser, createdate, branchid)
-         VALUES ($1,$2,$3,'SALE',$4,${SQL_NOW},$5)`,
-        [existing.SaleCode, saleDate, paid, user, body.branchId]
-      );
-    }
-    if (leftover > 0) {
-      await client.query(
-        `INSERT INTO "Payment" (code, paymentdate, paidamount, tablename, createuser, createdate, branchid)
-         VALUES ($1,$2,$3,'SALEDEBIT',$4,${SQL_NOW},$5)`,
-        [existing.SaleCode, saleDate, leftover, user, body.branchId]
-      );
-    }
+    await writeSaleContents(client, { saleId: id, saleCode: existing.SaleCode, saleDate, body, user, promo, totals });
 
     await client.query("COMMIT");
+    const { totalAmount, paid, leftover, status } = totals;
     res.json({ saleId: Number(id), saleCode: existing.SaleCode, totalAmount, paid, leftover, status });
   } catch (err) {
     await client.query("ROLLBACK");
+    if (err instanceof PromotionError) return res.status(err.status).json({ error: err.message });
+    if (err instanceof SaleInputError) return res.status(400).json({ error: err.message });
     next(err);
   } finally {
     client.release();

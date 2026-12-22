@@ -1,6 +1,7 @@
 const pool = require("../db/pool");
 const { SQL_NOW } = require("../lib/localTime");
 const { heldPerms, isSuperuser } = require("../middleware/requireScreen");
+const { HISTORY_SQL } = require("../lib/prescription");
 
 // Reporting layer ported from the ~45 legacy R_* stored procedures.
 //
@@ -37,6 +38,29 @@ function opt(query, name, fallback = null) {
   const v = query[name];
   return v === undefined || v === "" ? fallback : v;
 }
+
+// Every sale line from $1 to $2 (optional branch $3) with its share of the
+// invoice discount (MDY 0032's mdy_sale_lines). A promotion stores each
+// line's discount: those are used as they are. Any other invoice discount
+// (manual / member) is shared by line amount, rounded to whole baht, the
+// rounding left on the biggest line so the lines add up to the invoice
+// discount exactly. Use as a CTE: WITH l AS (${SALE_LINES}) ...
+const SALE_LINES = `
+  WITH x AS (
+    SELECT h."SaleID", d."SaleDtlID", h."SaleDate"::date AS sale_date, h."SaleCode" AS sale_code, h."BranchID",
+           h."PatientID", h."SalesPersonID", d."StockCode"::int AS stock_id,
+           d."Qty" AS qty, COALESCE(d."Price", 0) AS price, d."Amount" AS amount,
+           COALESCE(h."Discount", 0) AS hd, COALESCE(d."Discount", 0) AS ld,
+           sum(d."Amount") OVER w AS tot, sum(COALESCE(d."Discount", 0)) OVER w AS ldsum,
+           row_number() OVER (PARTITION BY h."SaleID" ORDER BY d."Amount" DESC, d."SaleDtlID") AS rn
+      FROM "SaleHdr" h JOIN "SaleDtl" d ON d."SaleHDRID" = h."SaleID"
+     WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
+    WINDOW w AS (PARTITION BY h."SaleID")
+  ), s AS (
+    SELECT x.*, CASE WHEN ldsum = hd THEN ld WHEN tot = 0 THEN 0 ELSE round(hd * amount / tot) END AS share FROM x
+  )
+  SELECT s.*, CASE WHEN rn = 1 THEN hd - (sum(share) OVER (PARTITION BY "SaleID") - share) ELSE share END AS discount
+    FROM s`;
 
 // Each report: { label, category, params: [{name,label,type,required}], build(query) => {text, values} }
 const REPORTS = {
@@ -408,6 +432,154 @@ const REPORTS = {
     },
   },
 
+  // ---------- Sales persons, targets, promotions, power (migrations 008-010) ----------
+  sales_by_sales_person: {
+    label: "Sales By Sales Person",
+    category: "Sales",
+    print: {
+      orientation: "landscape",
+      columns: [
+        { field: "SaleDate", header: "Date", type: "date" },
+        { field: "SaleCode", header: "Invoice" },
+        { field: "CustomerName", header: "Customer" },
+        { field: "StockCode", header: "Stock Code" },
+        { field: "StockName", header: "Stock Name" },
+        { field: "Qty", header: "Qty", type: "int" },
+        { field: "Price", header: "Price", type: "number" },
+        { field: "Amount", header: "Amount", type: "number" },
+        { field: "Discount", header: "Discount", type: "number" },
+        { field: "Net", header: "Net Amount", type: "number" },
+      ],
+      group: { field: "SalesPerson", subtotalLabel: "Sales person total", subtotalColumns: ["Qty", "Amount", "Discount", "Net"] },
+      totals: ["Qty", "Amount", "Discount", "Net"],
+    },
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true },
+      { name: "branchId", type: "branch", required: false }, { name: "salesPersonId", type: "salesPerson", required: false }],
+    build(q) {
+      // Blank sales person = everyone, with sales that have none listed last as "(not recorded)".
+      return {
+        text: `WITH l AS (${SALE_LINES})
+         SELECT COALESCE(sp."Name", '(not recorded)') AS "SalesPerson", to_char(l.sale_date, 'YYYY-MM-DD') AS "SaleDate",
+                l.sale_code AS "SaleCode", p."PatientName" AS "CustomerName", s."StockCode", s."StockName",
+                l.qty AS "Qty", l.price AS "Price", l.amount AS "Amount", l.discount AS "Discount", l.amount - l.discount AS "Net"
+           FROM l
+           LEFT JOIN "SalesPerson" sp ON sp."SalesPersonID" = l."SalesPersonID"
+           LEFT JOIN "PatientMaster" p ON p."PatientID" = l."PatientID"
+           LEFT JOIN "StockMaster" s ON s."StockID" = l.stock_id
+          WHERE $4::int IS NULL OR l."SalesPersonID" = $4::int
+          ORDER BY (sp."SalesPersonID" IS NULL), sp."Name", l.sale_date, l.sale_code, l."SaleDtlID" LIMIT ${ROW_LIMIT}`,
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId"), opt(q, "salesPersonId")],
+      };
+    },
+  },
+  sales_target: {
+    label: "Sales & Target",
+    category: "Sales",
+    print: {
+      orientation: "landscape",
+      columns: [
+        { field: "BranchName", header: "Branch" },
+        { field: "FromDate", header: "From", type: "date" },
+        { field: "ToDate", header: "To", type: "date" },
+        { field: "Target", header: "Target", type: "number" },
+        { field: "NetSales", header: "Net Sales", type: "number" },
+        { field: "Achievement", header: "Achieved %" },
+        { field: "ShortOver", header: "Short (-) / Over", type: "number" },
+        { field: "Note", header: "Note" },
+      ],
+      totals: ["Target", "NetSales", "ShortOver"],
+    },
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true },
+      { name: "branchId", type: "branch", required: false }],
+    build(q) {
+      // Targets overlapping the dates; net sales (sales minus sale returns)
+      // counted over each target's own period.
+      return {
+        text: `SELECT b.branchname AS "BranchName", to_char(st."FromDate", 'YYYY-MM-DD') AS "FromDate",
+                to_char(st."ToDate", 'YYYY-MM-DD') AS "ToDate", st."TargetAmount" AS "Target", x.net AS "NetSales",
+                round(x.net * 100 / st."TargetAmount", 1) AS "Achievement", x.net - st."TargetAmount" AS "ShortOver", st."Note"
+           FROM "SalesTarget" st
+           JOIN "Branch" b ON b.id = st."BranchID"
+           CROSS JOIN LATERAL (
+             SELECT COALESCE((SELECT sum(h."TotalAmount") FROM "SaleHdr" h
+                               WHERE h."BranchID" = st."BranchID" AND h."SaleDate"::date BETWEEN st."FromDate" AND st."ToDate"), 0)
+                  - COALESCE((SELECT sum(rh."ReturnAmount") FROM "SaleReturnHDR" rh
+                               WHERE rh."BranchID" = st."BranchID" AND rh."ReturnDate"::date BETWEEN st."FromDate" AND st."ToDate"), 0) AS net
+           ) x
+          WHERE NOT st."IsDeleted" AND st."FromDate" <= $2::date AND st."ToDate" >= $1::date
+            AND ($3::int IS NULL OR st."BranchID" = $3::int)
+          ORDER BY b.branchname, st."FromDate" LIMIT ${ROW_LIMIT}`,
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
+      };
+    },
+  },
+  promotion_sales: {
+    label: "Promotion Sales",
+    category: "Sales",
+    print: {
+      orientation: "landscape",
+      columns: [
+        { field: "SaleDate", header: "Date", type: "date" },
+        { field: "SaleCode", header: "Invoice" },
+        { field: "PromotionCode", header: "Promotion" },
+        { field: "CustomerName", header: "Customer" },
+        { field: "StockCode", header: "Stock Code" },
+        { field: "StockName", header: "Stock Name" },
+        { field: "Qty", header: "Qty", type: "int" },
+        { field: "Price", header: "Price", type: "number" },
+        { field: "Amount", header: "Amount", type: "number" },
+        { field: "Discount", header: "Discount", type: "number" },
+        { field: "Net", header: "Net", type: "number" },
+      ],
+      totals: ["Qty", "Amount", "Discount", "Net"],
+    },
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true },
+      { name: "branchId", type: "branch", required: false }, { name: "promotionCode", type: "text", required: false }],
+    build(q) {
+      // Every discounted line sold under a promotion (blank code = all).
+      return {
+        text: `SELECT to_char(h."SaleDate"::date, 'YYYY-MM-DD') AS "SaleDate", h."SaleCode", pr."Code" AS "PromotionCode",
+                p."PatientName" AS "CustomerName", s."StockCode", s."StockName", d."Qty", d."Price", d."Amount",
+                d."Discount", d."Amount" - d."Discount" AS "Net"
+           FROM "SaleHdr" h
+           JOIN "Promotion" pr ON pr."PromotionID" = h."PromotionID"
+           JOIN "SaleDtl" d ON d."SaleHDRID" = h."SaleID" AND d."Discount" > 0
+           LEFT JOIN "StockMaster" s ON s."StockID" = d."StockCode"::int
+           LEFT JOIN "PatientMaster" p ON p."PatientID" = h."PatientID"
+          WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
+            AND (NULLIF(btrim($4::text), '') IS NULL OR lower(pr."Code") = lower(btrim($4::text)))
+          ORDER BY h."SaleDate", h."SaleCode", s."StockName" LIMIT ${ROW_LIMIT}`,
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId"), opt(q, "promotionCode")],
+      };
+    },
+  },
+  prescription_history: {
+    label: "Patient Prescription (Power History)",
+    category: "Sales",
+    print: {
+      orientation: "landscape",
+      columns: [
+        { field: "Date", header: "Date", type: "date" },
+        { field: "Source", header: "From" },
+        { field: "SphereOD", header: "Sphere OD" },
+        { field: "SphereOS", header: "Sphere OS" },
+        { field: "CylinderOD", header: "Cyl OD" },
+        { field: "CylinderOS", header: "Cyl OS" },
+        { field: "AxisOD", header: "Axis OD" },
+        { field: "AxisOS", header: "Axis OS" },
+        { field: "PrismOD", header: "Prism OD" },
+        { field: "PrismOS", header: "Prism OS" },
+        { field: "PD", header: "PD" },
+        { field: "AddPower", header: "ADD" },
+      ],
+      totals: [],
+    },
+    params: [{ name: "customerId", type: "customer", required: true }],
+    build(q) {
+      // Same query as the Sale screen's power history.
+      return { text: `${HISTORY_SQL} LIMIT ${ROW_LIMIT}`, values: [need(q, "customerId")] };
+    },
+  },
   // ---------- Purchases ----------
   purchase_report: {
     label: "Purchase Report (Summary)",

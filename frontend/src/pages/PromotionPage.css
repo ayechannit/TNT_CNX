@@ -1,0 +1,13 @@
+.promo-items { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.promo-item { border: 1px solid #e2e6e6; border-radius: 6px; padding: 10px 12px; background: #fafbfb; }
+.promo-item-name { font-weight: 600; color: #1a1a1a; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+.promo-item-code { color: teal; font-variant-numeric: tabular-nums; margin-right: 4px; }
+.promo-item-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.promo-item-controls select { width: auto; flex: 0 0 auto; }
+.promo-item-controls input[type="number"] { width: 96px; flex: 0 0 96px; }
+.promo-item-after { color: #555; font-size: 14px; flex: 1 1 auto; }
+.promo-item-controls .btn-secondary { margin-left: auto; }
+
+.stock-form.promo-form { width: 460px; }
+/* Below this width the editor wraps under the list: use the full width. */
+@media (max-width: 1000px) { .stock-form.promo-form { width: 100%; } }

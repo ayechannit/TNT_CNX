@@ -22,11 +22,14 @@ const SCREEN_PERMISSIONS = [
   { key: "FrmCategory", label: "Category" },
   { key: "FrmSupplier", label: "Supplier" },
   { key: "FrmCustomer", label: "Customer" },
+  { key: "FrmSalesPerson", label: "Sales Persons" },
   { key: "FrmBranch", label: "Branch" },
   { key: "FrmExpenseType", label: "Expense Type" },
   { key: "FrmUser", label: "User Management" },
   { key: "FrmUserRole", label: "User Roles" },
   { key: "FrmReport", label: "Reports" },
+  { key: "FrmPromotion", label: "Promotions" },
+  { key: "FrmSalesTarget", label: "Sales Targets" },
   { key: "FrmDeletedRecords", label: "Deleted Records" },
 ];
 
@@ -55,12 +58,15 @@ const DELETE_PERMISSIONS = [
   { key: "DeleteTransfer", label: "Delete Transfer" },
   { key: "DeleteExpense", label: "Delete Expense" },
   { key: "DeleteStock", label: "Delete Stock" },
-  { key: "DeleteCustomer", label: "Delete Customer" },
+  { key: "DeleteCustomer", label: "Delete / Combine Customer" },
   { key: "DeleteSupplier", label: "Delete Supplier" },
-  { key: "DeleteCategory", label: "Delete Category" },
+  { key: "DeleteCategory", label: "Delete Category / Stock Group" },
   { key: "DeleteBranch", label: "Delete Branch" },
   { key: "DeleteExpenseType", label: "Delete Expense Type" },
   { key: "DeleteUser", label: "Delete User" },
+  { key: "DeleteSalesPerson", label: "Delete Sales Person" },
+  { key: "DeleteSalesTarget", label: "Delete Sales Target" },
+  { key: "DeletePromotion", label: "Delete Promotion" },
 ];
 
 const OTHER_PERMISSIONS = [

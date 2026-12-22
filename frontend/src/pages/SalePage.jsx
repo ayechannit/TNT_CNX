@@ -4,6 +4,9 @@ import { can } from "../lib/authStorage";
 import SearchableSelect from "../components/SearchableSelect";
 import AsyncSearchableSelect from "../components/AsyncSearchableSelect";
 import ItemFinder from "../components/ItemFinder";
+import PowerHistory from "../components/PowerHistory";
+import PrescriptionFields from "../components/PrescriptionFields";
+import { emptyPrescription, prescriptionFrom, hasPrescription } from "../lib/prescription";
 import PaginationBar from "../components/PaginationBar";
 import { printSaleVoucher } from "../lib/printVoucher";
 import SaleDetailModal from "../components/SaleDetailModal";
@@ -29,13 +32,19 @@ function toDatetimeLocal(value) {
 const emptyOptic = {
   memberid: "",
   deliverydate: "",
-  sphereod: "", sphereos: "",
-  cylinderod: "", cylinderos: "",
-  axisod: "", axisos: "",
-  prismod: "", prismos: "",
-  pdmm: "",
+  ...emptyPrescription,
   deliver: false,
 };
+
+// Same maths as the server's lineDiscount (lib/promotion.js): a percent of
+// the line in whole baht, or a fixed amount per unit, never more than the
+// line. The server works it out again on save; this is the preview.
+function promoLineDiscount(rule, qty, price) {
+  const line = Number(qty) * Number(price);
+  if (!rule) return 0;
+  const off = rule.type === "PERCENT" ? Math.round((line * Number(rule.value)) / 100) : Number(rule.value) * Number(qty);
+  return Math.max(0, Math.min(line, off));
+}
 
 export default function SalePage() {
   const [branches, setBranches] = useState([]);
@@ -43,8 +52,19 @@ export default function SalePage() {
   const [branchId, setBranchId] = useState("");
   const [saleDate, setSaleDate] = useState(() => todayStr());
   const [patientId, setPatientId] = useState("");
+  // Who sold it (migration 009): printed as "Sold By" and used by the Sales
+  // By Sales Person report. Required once the branch has an active one.
+  const [salesPersons, setSalesPersons] = useState([]);
+  const [salesPersonId, setSalesPersonId] = useState("");
   const [items, setItems] = useState([]);
   const [discount, setDiscount] = useState(0);
+  // Promotion code (migration 010). promo = { code, items: [{stockId, type,
+  // value}] } once applied; while applied the discount comes from it and no
+  // member discount is used.
+  const [promoCode, setPromoCode] = useState("");
+  const [promo, setPromo] = useState(null);
+  const [promoError, setPromoError] = useState("");
+  const [promoBusy, setPromoBusy] = useState(false);
   const [tax, setTax] = useState(0);
   const [paid, setPaid] = useState(0);
   const [note, setNote] = useState("");
@@ -84,7 +104,15 @@ export default function SalePage() {
       setBranches(r.data);
       if (r.data.length > 0) setBranchId(r.data[0].id);
     }).catch((e) => setError(e.message));
+    api.listEntity("sales-persons", { pageSize: 1000 }).then((r) => setSalesPersons(r.data)).catch(() => setSalesPersons([]));
   }, []);
+
+  // Active sales persons of this branch (blank branch = every branch); the
+  // one already on a sale being edited stays listed even if not.
+  const salesPersonOptions = salesPersons
+    .filter((sp) => String(sp.SalesPersonID) === String(salesPersonId)
+      || (sp.Status !== "inactive" && (!sp.BranchID || String(sp.BranchID) === String(branchId))))
+    .map((sp) => ({ value: sp.SalesPersonID, label: sp.Name }));
 
   // Customers are searched from the server as the user types rather than
   // preloaded in full - the list can grow far larger than is reasonable to
@@ -226,6 +254,15 @@ export default function SalePage() {
       setDiscountTyped(true);
       setChosenMember(null);
       setSavedMemberId(sale.optic?.memberid || "");
+      setPromoError("");
+      if (sale.PromotionCode) {
+        setPromoCode(sale.PromotionCode);
+        setPromo({ code: sale.PromotionCode, items: sale.promotionItems || [] });
+      } else {
+        setPromoCode("");
+        setPromo(null);
+      }
+      setSalesPersonId(sale.SalesPersonID || "");
       setTax(Number(sale.Tax) || 0);
       setPaid(Number(sale.Paid) || 0);
       setNote(sale.Note || "");
@@ -242,11 +279,7 @@ export default function SalePage() {
         setOptic({
           memberid: sale.optic.memberid || "",
           deliverydate: toDatetimeLocal(sale.optic.deliverydate),
-          sphereod: sale.optic.sphereod || "", sphereos: sale.optic.sphereos || "",
-          cylinderod: sale.optic.cylinderod || "", cylinderos: sale.optic.cylinderos || "",
-          axisod: sale.optic.axisod || "", axisos: sale.optic.axisos || "",
-          prismod: sale.optic.prismod || "", prismos: sale.optic.prismos || "",
-          pdmm: sale.optic.pdmm || "",
+          ...prescriptionFrom(sale.optic),
           deliver: sale.optic.status === "deliver",
         });
       } else {
@@ -293,7 +326,9 @@ export default function SalePage() {
 
   const itemsTotal = items.reduce((sum, i) => sum + Number(i.qty) * Number(i.price), 0);
   const isSelfMember = !!selectedCustomer?.memberID;
-  const memberId = effectiveMemberId(selectedCustomer, chosenMember?.raw, savedMemberId);
+  // A promotion and a member discount never go together: no member card is
+  // recorded while a promotion is applied.
+  const memberId = promo ? "" : effectiveMemberId(selectedCustomer, chosenMember?.raw, savedMemberId);
 
   useEffect(() => {
     if (discountTyped) return;
@@ -314,15 +349,50 @@ export default function SalePage() {
     setSavedMemberId("");
     setDiscountTyped(false);
   }
-  const totalAmount = itemsTotal - Number(discount || 0) + Number(tax || 0);
+  const promoDiscount = promo
+    ? items.reduce((sum, i) => sum + promoLineDiscount(promo.items.find((r) => Number(r.stockId) === Number(i.stockId)), i.qty, i.price), 0)
+    : 0;
+  const effectiveDiscount = promo ? promoDiscount : Number(discount || 0);
+  const totalAmount = itemsTotal - effectiveDiscount + Number(tax || 0);
   const leftover = totalAmount - Number(paid || 0);
+
+  async function applyPromo() {
+    const code = promoCode.trim();
+    if (!code) return;
+    if (!branchId) { setPromoError("Choose the branch first."); return; }
+    setPromoBusy(true);
+    setPromoError("");
+    try {
+      const r = await api.checkPromotion({ code, branchId, date: saleDate });
+      setChosenMember(null);
+      setSavedMemberId("");
+      setPromo({ code: r.promotion.Code, items: r.items });
+      setPromoCode(r.promotion.Code);
+    } catch (err) {
+      setPromoError(err.message);
+    } finally {
+      setPromoBusy(false);
+    }
+  }
+
+  function removePromo() {
+    setPromo(null);
+    setPromoCode("");
+    setPromoError("");
+    // Back to the automatic member discount (if any).
+    setDiscountTyped(false);
+  }
 
   function resetForm() {
     setSaleDate(todayStr());
     setPatientId("");
+    setSalesPersonId("");
     setSelectedCustomer(null);
     setItems([]);
     setDiscount(0);
+    setPromo(null);
+    setPromoCode("");
+    setPromoError("");
     setDiscountTyped(false);
     setChosenMember(null);
     setSavedMemberId("");
@@ -338,8 +408,10 @@ export default function SalePage() {
     setError("");
     setMessage("");
     if (!patientId) { setError("Please select a customer."); return; }
+    if (!salesPersonId && salesPersonOptions.length > 0) { setError("Please choose the Sales Person."); return; }
     if (items.length === 0) { setError("Add at least one item."); return; }
     if (optic.deliver && !optic.deliverydate) { setError("Please fill in the Delivery Date, or uncheck \"To be delivered\"."); return; }
+    if (promoCode.trim() && !promo) { setError("Press Apply for the promotion code, or clear it."); return; }
 
     setSaving(true);
     try {
@@ -347,12 +419,16 @@ export default function SalePage() {
         branchId,
         saleDate,
         patientId,
-        discount: Number(discount) || 0,
+        salesPersonId: salesPersonId || null,
+        discount: effectiveDiscount,
+        promotionCode: promo ? promo.code : "",
         tax: Number(tax) || 0,
         paid: Number(paid) || 0,
         note,
         items: items.map((i) => ({ stockId: i.stockId, qty: Number(i.qty), price: Number(i.price) })),
-        optic: memberId || optic.deliverydate || optic.sphereod || optic.sphereos
+        // Any power field counts (it used to be Sphere only, which dropped a
+        // sale's Cylinder/Axis/Prism/PD/ADD when no Sphere was entered).
+        optic: memberId || optic.deliverydate || hasPrescription(optic)
           ? { ...optic, memberid: memberId } : null,
       };
       const result = editingSaleId
@@ -396,6 +472,17 @@ export default function SalePage() {
           <input type="date" className="sale-date-input" value={saleDate}
             onChange={(e) => setSaleDate(e.target.value)} />
         </div>
+        {(salesPersonOptions.length > 0 || salesPersonId) && (
+          <div className="sale-field">
+            <label>Sales Person <span className="required-mark">*</span></label>
+            <SearchableSelect
+              value={salesPersonId}
+              onChange={setSalesPersonId}
+              options={salesPersonOptions}
+              placeholder="Choose..."
+            />
+          </div>
+        )}
         <div className="sale-field sale-field-wide">
           <label>Customer</label>
           <div className="customer-field-row">
@@ -494,7 +581,9 @@ export default function SalePage() {
           </div>
 
           <div className="member-discount-panel">
-            {!selectedCustomer ? (
+            {promo ? (
+              <span className="muted">Promotion {promo.code} is applied - a member discount can't be used with it.</span>
+            ) : !selectedCustomer ? (
               <span className="muted">Select a customer to see member discount options.</span>
             ) : isSelfMember ? (
               <span className="member-self-label">This customer is a member.</span>
@@ -522,18 +611,10 @@ export default function SalePage() {
             )}
           </div>
 
-          <div className="optic-grid">
-            <label>PD (mm)<input value={optic.pdmm} onChange={(e) => setOptic({ ...optic, pdmm: e.target.value })} /></label>
+          {/* The customer's earlier power (registration + past sales); "Use" copies a line in. */}
+          <PowerHistory key={patientId || "none"} customerId={patientId} onUse={(p) => setOptic({ ...optic, ...p })} />
 
-            <label>Sphere OD<input value={optic.sphereod} onChange={(e) => setOptic({ ...optic, sphereod: e.target.value })} /></label>
-            <label>Sphere OS<input value={optic.sphereos} onChange={(e) => setOptic({ ...optic, sphereos: e.target.value })} /></label>
-            <label>Cylinder OD<input value={optic.cylinderod} onChange={(e) => setOptic({ ...optic, cylinderod: e.target.value })} /></label>
-            <label>Cylinder OS<input value={optic.cylinderos} onChange={(e) => setOptic({ ...optic, cylinderos: e.target.value })} /></label>
-            <label>Axis OD<input value={optic.axisod} onChange={(e) => setOptic({ ...optic, axisod: e.target.value })} /></label>
-            <label>Axis OS<input value={optic.axisos} onChange={(e) => setOptic({ ...optic, axisos: e.target.value })} /></label>
-            <label>Prism OD<input value={optic.prismod} onChange={(e) => setOptic({ ...optic, prismod: e.target.value })} /></label>
-            <label>Prism OS<input value={optic.prismos} onChange={(e) => setOptic({ ...optic, prismos: e.target.value })} /></label>
-          </div>
+          <PrescriptionFields value={optic} onChange={setOptic} />
         </div>
 
         <div className="sale-summary role-group">
@@ -549,9 +630,25 @@ export default function SalePage() {
               <span className="summary-label">Subtotal</span>
               <span className="summary-value">{itemsTotal.toLocaleString()}</span>
             </div>
+            <div className="summary-field promo-field">
+              <label>Promotion Code</label>
+              <div className="promo-row">
+                <input value={promoCode} disabled={!!promo} placeholder="Type a code..."
+                  onChange={(e) => { setPromoCode(e.target.value.toUpperCase()); setPromoError(""); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") applyPromo(); }} />
+                {promo ? (
+                  <button type="button" className="btn-secondary" onClick={removePromo}>Remove</button>
+                ) : (
+                  <button type="button" className="btn-secondary" onClick={applyPromo} disabled={promoBusy || !promoCode.trim()}>
+                    {promoBusy ? "Checking..." : "Apply"}
+                  </button>
+                )}
+              </div>
+              {promoError && <div className="error">{promoError}</div>}
+            </div>
             <div className="summary-row">
-              <span className="summary-label">Discount</span>
-              <input type="number" className="summary-input" value={discount}
+              <span className="summary-label">Discount{promo ? ` (${promo.code})` : ""}</span>
+              <input type="number" className="summary-input" value={promo ? promoDiscount : discount} disabled={!!promo}
                 onChange={(e) => { setDiscount(e.target.value); setDiscountTyped(true); }} />
             </div>
             <div className="summary-row">

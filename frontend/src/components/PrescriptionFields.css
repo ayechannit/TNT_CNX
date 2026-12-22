@@ -1,0 +1,47 @@
+/* Eye-power grid used on the Sale screen and the customer forms. The
+   "div." prefix outranks page form styles (e.g. .stock-form label/input on
+   the Customer screen) so the grid looks the same everywhere. */
+div.optic-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px 14px;
+}
+
+div.optic-grid label {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  font-weight: 600;
+  color: #4d6b6b;
+  gap: 4px;
+  margin: 0;
+  text-transform: none;
+  letter-spacing: normal;
+}
+
+div.optic-grid input {
+  padding: 6px 8px;
+  border: 1px solid #ccd3d3;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: normal;
+  color: #1a1a1a;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+div.optic-grid input:disabled {
+  background: #f4f6f6;
+  color: #8a9494;
+  border-color: #e2e6e6;
+  cursor: default;
+}
+
+/* ADD: one value for both eyes, on its own row under the Cylinder row. */
+div.optic-grid .optic-add {
+  grid-column: 1 / -1;
+}
+
+div.optic-grid .optic-add input {
+  max-width: 150px;
+}

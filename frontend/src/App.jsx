@@ -16,6 +16,10 @@ import ExpensePage from "./pages/ExpensePage";
 import UserPage from "./pages/UserPage";
 import UserRolePage from "./pages/UserRolePage";
 import DeletedRecordsPage from "./pages/DeletedRecordsPage";
+import SalesPersonPage from "./pages/SalesPersonPage";
+import StockGroupPage from "./pages/StockGroupPage";
+import SalesTargetPage from "./pages/SalesTargetPage";
+import PromotionPage from "./pages/PromotionPage";
 import LoginPage from "./pages/LoginPage";
 import GlobalLoadingBar from "./components/GlobalLoadingBar";
 import { getToken, getStoredUser, setAuth as persistAuth, clearAuth, getPermissions, setPermissions, isSuperuser } from "./lib/authStorage";
@@ -49,6 +53,7 @@ const CATEGORIES = [
     tabs: [
       { key: "stock", label: "Stock", component: StockPage, perm: ["FrmStock", "FrmStockBalance"] },
       { key: "category", label: "Category", component: CategoryPage, perm: ["FrmCategory"] },
+      { key: "stockGroup", label: "Stock Group", component: StockGroupPage, perm: ["FrmCategory"] },
       { key: "supplier", label: "Supplier", component: SupplierPage, perm: ["FrmSupplier"] },
     ],
   },
@@ -57,6 +62,7 @@ const CATEGORIES = [
     label: "People",
     tabs: [
       { key: "customer", label: "Customer", component: CustomerPage, perm: ["FrmCustomer"] },
+      { key: "salesPerson", label: "Sales Person", component: SalesPersonPage, perm: ["FrmSalesPerson"] },
       { key: "user", label: "Users", component: UserPage, perm: ["FrmUser"] },
       { key: "userRole", label: "User Roles", component: UserRolePage, perm: ["FrmUserRole"] },
     ],
@@ -67,6 +73,8 @@ const CATEGORIES = [
     tabs: [
       { key: "branch", label: "Branch", component: BranchPage, perm: ["FrmBranch"] },
       { key: "expenseType", label: "Expense Type", component: ExpenseTypePage, perm: ["FrmExpenseType"] },
+      { key: "promotion", label: "Promotions", component: PromotionPage, perm: ["FrmPromotion"] },
+      { key: "salesTarget", label: "Sales Targets", component: SalesTargetPage, perm: ["FrmSalesTarget"] },
       { key: "deletedRecords", label: "Deleted Records", component: DeletedRecordsPage, perm: ["FrmDeletedRecords"] },
     ],
   },

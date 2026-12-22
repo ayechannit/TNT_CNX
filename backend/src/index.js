@@ -23,6 +23,11 @@ const returnRoutes = require("./routes/return");
 const saleReturnRoutes = require("./routes/saleReturn");
 const reportsRoutes = require("./routes/reports");
 const deletedRecordsRoutes = require("./routes/deletedRecords");
+const salesPersonRoutes = require("./routes/salesPerson");
+const stockGroupRoutes = require("./routes/stockGroup");
+const salesTargetRoutes = require("./routes/salesTarget");
+const promotionRoutes = require("./routes/promotion");
+const { check: checkPromotion } = require("./controllers/promotionController");
 
 const app = express();
 app.use(cors());
@@ -50,6 +55,10 @@ app.use("/api/suppliers", requireScreenForWrites(["FrmSupplier"]), supplierRoute
 app.use("/api/customers", requireScreenForWrites(["FrmCustomer"], ["POST"]), customerRoutes);
 app.use("/api/branches", requireScreenForWrites(["FrmBranch"]), branchRoutes);
 app.use("/api/expense-types", requireScreenForWrites(["FrmExpenseType"]), expenseTypeRoutes);
+// Migration 009: the Sale screen reads the sales person list; stock groups
+// are managed by whoever manages categories.
+app.use("/api/sales-persons", requireScreenForWrites(["FrmSalesPerson"]), salesPersonRoutes);
+app.use("/api/stock-groups", requireScreenForWrites(["FrmCategory"]), stockGroupRoutes);
 
 // Screen/management routes - gated to users who hold the screen's permission
 // (or unrestricted users). Mirrors the frontend nav gating.
@@ -62,6 +71,11 @@ app.use("/api/stock-adjustments", requireScreen(["FrmStockAdjust"]), stockAdjust
 app.use("/api/transfers", requireScreen(["FrmTransfer", "FrmTransferList"]), transferRoutes);
 app.use("/api/returns", requireScreen(["FrmReturn", "FrmReturnList"]), returnRoutes);
 app.use("/api/sale-returns", requireScreen(["FrmSaleReturn", "FrmSaleReturnList"]), saleReturnRoutes);
+// Migration 010. Cashiers check a promotion code from the Sale screen; the
+// rest of /api/promotions is the Promotions setup screen.
+app.get("/api/promotions/check", requireScreen(["FrmSale"]), checkPromotion);
+app.use("/api/promotions", requireScreen(["FrmPromotion"]), promotionRoutes);
+app.use("/api/sales-targets", requireScreen(["FrmSalesTarget"]), salesTargetRoutes);
 app.use("/api/deleted-records", requireScreen(["FrmDeletedRecords"]), deletedRecordsRoutes);
 app.use("/api/reports", requireScreen(["FrmReport", "FrmSaleReport", "FrmPurchaseReport", "FrmStockAdjustReport"]), reportsRoutes);
 

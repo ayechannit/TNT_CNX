@@ -9,6 +9,7 @@ const saleReturn = require("./saleReturnController");
 const transfer = require("./transferController");
 const expense = require("./expenseController");
 const stock = require("./stockController");
+const promotion = require("./promotionController");
 
 // The Deleted Records screen (ported from MDY): lists soft-deleted records of
 // one type and restores them. Vouchers are read from their "<name>_all"
@@ -85,6 +86,27 @@ const TYPES = {
     label: "Expense Type", table: "ExpenseType", id: "expensetypeid", perm: "DeleteExpenseType",
     select: `r.expensetypeid AS id, r.expensetype`,
     map: (r) => ({ title: r.expensetype }),
+  },
+  stockgroup: {
+    label: "Stock Group", table: "StockGroup", id: "GroupID", perm: "DeleteCategory",
+    select: `r."GroupID" AS id, r."GroupName"`,
+    map: (r) => ({ title: r.GroupName }),
+  },
+  salesperson: {
+    label: "Sales Person", table: "SalesPerson", id: "SalesPersonID", perm: "DeleteSalesPerson",
+    select: `r."SalesPersonID" AS id, r."Name", r."PhoneNo"`,
+    map: (r) => ({ title: r.Name, detail: r.PhoneNo }),
+  },
+  salestarget: {
+    label: "Sales Target", table: "SalesTarget", id: "SalesTargetID", perm: "DeleteSalesTarget",
+    select: `r."SalesTargetID" AS id, r."FromDate", r."ToDate", r."TargetAmount", b.branchname AS name`,
+    join: `LEFT JOIN "Branch" b ON b.id = r."BranchID"`,
+    map: (r) => ({ title: r.name || "Sales target", detail: `${r.FromDate} to ${r.ToDate}`, amount: r.TargetAmount }),
+  },
+  promotion: {
+    label: "Promotion", table: "Promotion", id: "PromotionID", perm: "DeletePromotion", restore: promotion.restore,
+    select: `r."PromotionID" AS id, r."Code", r."Name", r."FromDate", r."ToDate"`,
+    map: (r) => ({ title: r.Code, detail: `${r.Name} (${r.FromDate} to ${r.ToDate})` }),
   },
   user: {
     label: "User", table: "UserMaster", id: "UserID", perm: "DeleteUser",

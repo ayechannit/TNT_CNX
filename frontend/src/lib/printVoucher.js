@@ -271,7 +271,8 @@ export function printSaleVoucher(sale) {
   const ageText = String(sale.Age ?? "").trim();
   const age = /^\d+$/.test(ageText) ? `${ageText}yrs` : ageText;
   const delivery = o.deliverydate ? `${fmtDate(o.deliverydate)} ${fmtTime(o.deliverydate, true)}` : "";
-  const soldBy = sale.CreateUser && sale.CreateUser !== "web" ? sale.CreateUser : "";
+  // The sale's sales person (migration 009); older sales show who saved them.
+  const soldBy = sale.SalesPersonName || (sale.CreateUser && sale.CreateUser !== "web" ? sale.CreateUser : "");
 
   const rxRow = (label, od, os) =>
     `<tr><td class="rx-lbl">${label}</td><td>${esc(od)}</td><td>${esc(os)}</td></tr>`;
@@ -280,7 +281,8 @@ export function printSaleVoucher(sale) {
     ? `<div class="slip-rx">
         <table>
           <thead><tr><th class="blank"></th><th>OD Right</th><th>OS Left</th></tr></thead>
-          <tbody>${rxRow("Sphere", o.sphereod, o.sphereos)}${rxRow("Cylinder", o.cylinderod, o.cylinderos)}</tbody>
+          <tbody>${rxRow("Sphere", o.sphereod, o.sphereos)}${rxRow("Cylinder", o.cylinderod, o.cylinderos)}${
+            o.addpower ? `<tr><td class="rx-lbl">ADD</td><td colspan="2">${esc(o.addpower)}</td></tr>` : ""}</tbody>
         </table>
         <table>
           <thead><tr><th class="blank"></th><th>OD Right</th><th>OS Left</th></tr></thead>

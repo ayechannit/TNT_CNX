@@ -3,6 +3,9 @@ import { api } from "../api/client";
 import PaginationBar from "../components/PaginationBar";
 import SearchBox from "../components/SearchBox";
 import PhoneCallLink from "../components/PhoneCallLink";
+import AsyncSearchableSelect from "../components/AsyncSearchableSelect";
+import PrescriptionFields from "../components/PrescriptionFields";
+import { emptyPrescription, prescriptionFrom } from "../lib/prescription";
 import MessageBox from "../components/MessageBox";
 import DuplicateWarning from "../components/DuplicateWarning";
 import { can } from "../lib/authStorage";
@@ -15,6 +18,9 @@ const emptyForm = {
   PhoneNo: "",
   memberID: "",
   isMember: false,
+  // Eye power (migration 008), loaded separately when a row is picked.
+  prescription: emptyPrescription,
+  prescriptionLoaded: false,
 };
 
 function generateMemberId() {
@@ -38,6 +44,7 @@ export default function CustomerPage() {
   const [saving, setSaving] = useState(false);
   const [box, setBox] = useState(null);
   const [duplicates, setDuplicates] = useState(null);
+  const [duplicate, setDuplicate] = useState(null); // record chosen to merge in
 
   async function load() {
     setLoading(true);
@@ -67,10 +74,16 @@ export default function CustomerPage() {
     setForm(emptyForm);
     setMode("add");
     setError("");
+    setDuplicate(null);
   }
 
   function selectRow(row) {
     if (mode !== "view") return;
+    // The saved eye power lives in its own table; ignore the answer if
+    // another row was picked meanwhile.
+    api.getCustomerPrescription(row.PatientID)
+      .then((rx) => setForm((f) => (f.PatientID === row.PatientID ? { ...f, prescription: prescriptionFrom(rx), prescriptionLoaded: true } : f)))
+      .catch((err) => setError(err.message));
     setForm({
       PatientID: row.PatientID,
       PatientName: row.PatientName,
@@ -78,7 +91,10 @@ export default function CustomerPage() {
       PhoneNo: row.PhoneNo,
       memberID: row.memberID || "",
       isMember: !!row.memberID,
+      prescription: emptyPrescription,
+      prescriptionLoaded: false,
     });
+    setDuplicate(null);
   }
 
   function startEdit() {
@@ -91,6 +107,7 @@ export default function CustomerPage() {
     setForm(emptyForm);
     setMode("view");
     setError("");
+    setDuplicate(null);
   }
 
   function toggleMember(checked) {
@@ -132,6 +149,9 @@ export default function CustomerPage() {
         Age: form.Age,
         PhoneNo: form.PhoneNo,
         memberID: form.isMember ? form.memberID : null,
+        // Left out (the server keeps the saved power) if it hadn't finished
+        // loading - sending the empty form would erase it.
+        prescription: mode === "add" || form.prescriptionLoaded ? form.prescription : undefined,
       };
       if (mode === "add") {
         await api.createEntity("customers", body);
@@ -172,6 +192,45 @@ export default function CustomerPage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  // "Combine duplicate record": moves the duplicate's sales and sale returns
+  // onto this customer, then deletes the duplicate (restorable from Deleted
+  // Records; its sales stay here).
+  function askMerge() {
+    if (!form.PatientID || !duplicate) return;
+    setBox({
+      title: "Combine duplicate record",
+      message: `Move all sales and sale returns of "${duplicate.raw.PatientName}" onto "${form.PatientName}" and delete "${duplicate.raw.PatientName}"?\nThe deleted record can be restored from Deleted Records, but its sales stay on "${form.PatientName}".`,
+      buttons: [
+        { label: "Combine", danger: true, onClick: doMerge },
+        { label: "Cancel", onClick: () => setBox(null) },
+      ],
+    });
+  }
+
+  async function doMerge() {
+    setBox(null);
+    setError("");
+    setSaving(true);
+    try {
+      const r = await api.mergeCustomer(form.PatientID, duplicate.value);
+      setBox({ title: "Combined", message: `${r.salesMoved} sale(s) and ${r.returnsMoved} sale return(s) moved onto "${form.PatientName}".` });
+      setDuplicate(null);
+      load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function loadDuplicateOptions(q) {
+    return api.listEntity("customers", { q, pageSize: 20 }).then((r) =>
+      r.data
+        .filter((c) => c.PatientID !== form.PatientID)
+        .map((c) => ({ value: c.PatientID, label: [c.PatientName, c.PhoneNo, c.memberID && `Member ${c.memberID}`].filter(Boolean).join(" - "), raw: c }))
+    );
   }
 
   const readOnly = mode === "view";
@@ -255,6 +314,25 @@ export default function CustomerPage() {
           <span className="member-toggle-label">Member</span>
           {form.isMember && <span className="member-id-badge">{form.memberID}</span>}
         </div>
+
+        <label>Eye Power</label>
+        <PrescriptionFields value={form.prescription} disabled={readOnly}
+          onChange={(rx) => setForm((f) => ({ ...f, prescription: rx }))} />
+
+        {mode === "view" && form.PatientID && can("DeleteCustomer") && (
+          <div className="combine-patient">
+            <label>Combine duplicate record into this customer</label>
+            <AsyncSearchableSelect
+              placeholder="Find the duplicate to combine in..."
+              selected={duplicate}
+              onChange={setDuplicate}
+              loadOptions={loadDuplicateOptions}
+            />
+            <button className="btn-secondary combine-btn" disabled={!duplicate || saving} onClick={askMerge}>
+              Combine into {form.PatientName || "this customer"}
+            </button>
+          </div>
+        )}
       </div>
       {box && <MessageBox {...box} onClose={() => setBox(null)} />}
       {duplicates && (

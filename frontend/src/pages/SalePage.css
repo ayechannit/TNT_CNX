@@ -517,3 +517,7 @@
   font-weight: 600;
   font-size: 13px;
 }
+
+/* Promotion code (migration 010): input + Apply/Remove on one line. */
+.promo-row { display: flex; gap: 6px; }
+.promo-row input { flex: 1; min-width: 0; }

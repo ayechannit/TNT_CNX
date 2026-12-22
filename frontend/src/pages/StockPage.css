@@ -447,3 +447,22 @@ tbody tr.selected {
   border-color: #eee2e0;
   cursor: default;
 }
+
+/* Customer screen: "Combine duplicate record" box under the form (as MDY). */
+.combine-patient {
+  margin-top: 16px;
+  padding: 10px 12px;
+  border: 1px solid #e2e6e6;
+  border-radius: 8px;
+  background: #f7f9f9;
+}
+
+.combine-patient label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: #4d6b6b;
+  margin-bottom: 6px;
+}
+
+.combine-patient .combine-btn { margin-top: 8px; }

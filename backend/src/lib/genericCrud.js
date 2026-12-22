@@ -24,14 +24,30 @@ const requirePermission = require("../middleware/requirePermission");
  *     hides deleted rows and DELETE flags the row instead of removing it (restore lives in the
  *     Deleted Records API).
  *   deletePermission / createPermission: UserRole formname required for DELETE / POST.
+ *   nullIfBlank: columns where an empty string is saved as NULL (optional number/date
+ *     columns, e.g. a sales person's BranchID where blank means every branch).
+ *   blankAs: { column: value } saved when that column is sent empty or left out
+ *     (e.g. a stock group's SortOrder -> 0).
+ *   validate: optional (body) => error message (or null), checked before POST/PUT;
+ *     a message is answered 400.
  */
 function createCrudRouter(config) {
   const { table, idColumn, columns, searchColumns = [], filterColumns = [], defaultSort, auditColumns, listFilter,
-    softDelete = false, deletePermission, createPermission } = config;
+    softDelete = false, deletePermission, createPermission, nullIfBlank = [], blankAs = {}, validate } = config;
   const router = express.Router();
   const pass = (req, res, next) => next();
   const canCreate = createPermission ? requirePermission(createPermission) : pass;
   const canDelete = deletePermission ? requirePermission(deletePermission) : pass;
+  const valueOf = (body, c) => {
+    const v = body[c];
+    if ((v === undefined || v === null || v === "") && c in blankAs) return blankAs[c];
+    if (v === undefined) return null;
+    return nullIfBlank.includes(c) && v === "" ? null : v;
+  };
+  const checkBody = (req, res, next) => {
+    const message = validate ? validate(req.body || {}) : null;
+    return message ? res.status(400).json({ error: message }) : next();
+  };
 
   router.get("/", async (req, res, next) => {
     try {
@@ -81,15 +97,15 @@ function createCrudRouter(config) {
     }
   });
 
-  router.post("/", canCreate, async (req, res, next) => {
+  router.post("/", canCreate, checkBody, async (req, res, next) => {
     try {
       const body = req.body;
       const cols = [...columns];
-      const values = columns.map((c) => (body[c] === undefined ? null : body[c]));
+      const values = columns.map((c) => valueOf(body, c));
       if (auditColumns) {
         const now = localNow();
         cols.push(auditColumns.createUser, auditColumns.createDate, auditColumns.updateUser, auditColumns.updateDate);
-        values.push(body.user || "web", now, body.user || "web", now);
+        values.push(sessionUser(req), now, sessionUser(req), now);
       }
       const placeholders = cols.map((_, i) => `$${i + 1}`).join(", ");
       const colList = cols.map((c) => `"${c}"`).join(", ");
@@ -103,14 +119,14 @@ function createCrudRouter(config) {
     }
   });
 
-  router.put("/:id", async (req, res, next) => {
+  router.put("/:id", checkBody, async (req, res, next) => {
     try {
       const body = req.body;
       const cols = [...columns];
-      const values = columns.map((c) => (body[c] === undefined ? null : body[c]));
+      const values = columns.map((c) => valueOf(body, c));
       if (auditColumns) {
         cols.push(auditColumns.updateUser, auditColumns.updateDate);
-        values.push(body.user || "web", localNow());
+        values.push(sessionUser(req), localNow());
       }
       const setClause = cols.map((c, i) => `"${c}" = $${i + 1}`).join(", ");
       values.push(req.params.id);

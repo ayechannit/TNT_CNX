@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { api } from "../api/client";
 import DuplicateWarning from "./DuplicateWarning";
+import PrescriptionFields from "./PrescriptionFields";
+import { emptyPrescription } from "../lib/prescription";
 import "./SaleDetailModal.css";
 
 function generateMemberId() {
@@ -21,6 +23,7 @@ export default function AddCustomerModal({ initialName = "", onClose, onCreated 
   const [phone, setPhone] = useState("");
   const [isMember, setIsMember] = useState(false);
   const [memberID, setMemberID] = useState("");
+  const [prescription, setPrescription] = useState(emptyPrescription);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [duplicates, setDuplicates] = useState(null);
@@ -56,6 +59,9 @@ export default function AddCustomerModal({ initialName = "", onClose, onCreated 
         Age: age || null,
         PhoneNo: phone || null,
         memberID: isMember ? memberID : null,
+        // Saved with the customer (migration 008); shows in the Sale
+        // screen's power history as "Registration".
+        prescription,
       };
       const result = await api.createEntity("customers", body);
       onCreated({ PatientID: result.PatientID, PatientName: body.PatientName, PhoneNo: body.PhoneNo, Age: body.Age, memberID: body.memberID });
@@ -68,7 +74,7 @@ export default function AddCustomerModal({ initialName = "", onClose, onCreated 
   return (
     <>
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-box" style={{ width: 420 }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal-box" style={{ width: 560 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h2>New Customer</h2>
           <button className="modal-close" onClick={onClose}>&#10005;</button>
@@ -97,6 +103,11 @@ export default function AddCustomerModal({ initialName = "", onClose, onCreated 
           </label>
           <span className="member-toggle-label">Member</span>
           {isMember && <span className="member-id-badge">{memberID}</span>}
+        </div>
+
+        <div className="summary-field">
+          <label>Eye Power (optional)</label>
+          <PrescriptionFields value={prescription} onChange={setPrescription} />
         </div>
 
         <div className="button-row">

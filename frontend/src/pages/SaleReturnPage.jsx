@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { returnUnitPrice } from "../lib/returnPrice";
 import { api } from "../api/client";
 import { can } from "../lib/authStorage";
 import PaginationBar from "../components/PaginationBar";
@@ -79,7 +80,8 @@ export default function SaleReturnPage() {
             stockCode: d.StockItemCode,
             origQty: left,
             qty: left,
-            price: Number(d.Price),
+            // Less the line's promotion discount (migration 010).
+            price: returnUnitPrice(d),
             removed: false,
           };
         })

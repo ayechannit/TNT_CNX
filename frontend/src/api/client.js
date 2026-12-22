@@ -80,7 +80,20 @@ export const api = {
   findCustomerDuplicates: (params) => request(`/customers/duplicates${toQuery(params)}`),
   findSupplierDuplicates: (params) => request(`/suppliers/duplicates${toQuery(params)}`),
 
-  // Generic entity CRUD (Category, Supplier, Branch, ExpenseType, User) - Customer has its own page
+  // Customer eye power, power history and merge (migration 008).
+  getCustomerPrescription: (id) => request(`/customers/${encodeURIComponent(id)}/prescription`),
+  getCustomerPowerHistory: (id) => request(`/customers/${encodeURIComponent(id)}/power-history`),
+  mergeCustomer: (keepId, duplicateId) =>
+    request(`/customers/${keepId}/merge/${duplicateId}`, { method: "POST", body: JSON.stringify({}) }),
+
+  // Promotions (migration 010): the setup screen, and the Sale screen's code check.
+  getPromotion: (id) => request(`/promotions/${id}`),
+  createPromotion: (body) => request("/promotions", { method: "POST", body: JSON.stringify(body) }),
+  updatePromotion: (id, body) => request(`/promotions/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  checkPromotion: (params) => request(`/promotions/check${toQuery(params)}`),
+
+  // Generic entity CRUD (Category, Supplier, Branch, ExpenseType, User, Sales Person,
+  // Stock Group, Sales Target) - Customer has its own page
   listEntity: (path, params) => request(`/${path}${toQuery(params)}`),
   getEntity: (path, id) => request(`/${path}/${id}`),
   createEntity: (path, body) => request(`/${path}`, { method: "POST", body: JSON.stringify(body) }),
