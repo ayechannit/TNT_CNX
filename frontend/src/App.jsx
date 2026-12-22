@@ -20,6 +20,9 @@ import SalesPersonPage from "./pages/SalesPersonPage";
 import StockGroupPage from "./pages/StockGroupPage";
 import SalesTargetPage from "./pages/SalesTargetPage";
 import PromotionPage from "./pages/PromotionPage";
+import MoneyAccountPage from "./pages/MoneyAccountPage";
+import CashTransferPage from "./pages/CashTransferPage";
+import PaymentPage from "./pages/PaymentPage";
 import LoginPage from "./pages/LoginPage";
 import GlobalLoadingBar from "./components/GlobalLoadingBar";
 import { getToken, getStoredUser, setAuth as persistAuth, clearAuth, getPermissions, setPermissions, isSuperuser } from "./lib/authStorage";
@@ -45,6 +48,9 @@ const CATEGORIES = [
       { key: "return", label: "Return", component: ReturnPage, perm: ["FrmReturn", "FrmReturnList"] },
       { key: "saleReturn", label: "Sale Return", component: SaleReturnPage, perm: ["FrmSaleReturn", "FrmSaleReturnList"] },
       { key: "expense", label: "Expense", component: ExpensePage, perm: ["FrmExpense"] },
+      // No perm: Payments is for superusers only, as in MDY.
+      { key: "payment", label: "Payments", component: PaymentPage },
+      { key: "cashTransfer", label: "Cash Transfer", component: CashTransferPage, perm: ["FrmCashTransfer"] },
     ],
   },
   {
@@ -73,6 +79,7 @@ const CATEGORIES = [
     tabs: [
       { key: "branch", label: "Branch", component: BranchPage, perm: ["FrmBranch"] },
       { key: "expenseType", label: "Expense Type", component: ExpenseTypePage, perm: ["FrmExpenseType"] },
+      { key: "moneyAccount", label: "Money Accounts", component: MoneyAccountPage, perm: ["FrmMoneyAccount"] },
       { key: "promotion", label: "Promotions", component: PromotionPage, perm: ["FrmPromotion"] },
       { key: "salesTarget", label: "Sales Targets", component: SalesTargetPage, perm: ["FrmSalesTarget"] },
       { key: "deletedRecords", label: "Deleted Records", component: DeletedRecordsPage, perm: ["FrmDeletedRecords"] },

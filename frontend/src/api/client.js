@@ -108,7 +108,7 @@ export const api = {
   getSale: (id) => request(`/sales/${id}`),
   createSale: (body) => request("/sales", { method: "POST", body: JSON.stringify(body) }),
   updateSale: (id, body) => request(`/sales/${id}`, { method: "PUT", body: JSON.stringify(body) }),
-  markSalePaid: (id) => request(`/sales/${id}/mark-paid`, { method: "POST", body: JSON.stringify({}) }),
+  markSalePaid: (id, accountId) => request(`/sales/${id}/mark-paid`, { method: "POST", body: JSON.stringify({ accountId: accountId || undefined }) }),
   undoSalePaid: (id) => request(`/sales/${id}/undo-paid`, { method: "POST", body: JSON.stringify({}) }),
   markSaleDelivered: (id) => request(`/sales/${id}/mark-delivered`, { method: "POST", body: JSON.stringify({}) }),
   deleteSale: (id) => request(`/sales/${id}`, { method: "DELETE" }),
@@ -117,7 +117,10 @@ export const api = {
   getPurchase: (id) => request(`/purchases/${id}`),
   createPurchase: (body) => request("/purchases", { method: "POST", body: JSON.stringify(body) }),
   updatePurchase: (id, body) => request(`/purchases/${id}`, { method: "PUT", body: JSON.stringify(body) }),
-  markPurchasePaid: (id) => request(`/purchases/${id}/mark-paid`, { method: "POST", body: JSON.stringify({}) }),
+  markPurchasePaid: (id, accountId) => request(`/purchases/${id}/mark-paid`, { method: "POST", body: JSON.stringify({ accountId: accountId || undefined }) }),
+  // Phase 5: cash & bank.
+  listMoneyAccountOptions: () => request("/money-accounts/options"),
+  listPayments: (params) => request(`/payments${toQuery(params)}`),
   deletePurchase: (id) => request(`/purchases/${id}`, { method: "DELETE" }),
 
   listStockAdjustments: (params) => request(`/stock-adjustments${toQuery(params)}`),

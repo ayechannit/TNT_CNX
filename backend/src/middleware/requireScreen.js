@@ -18,6 +18,7 @@ const SCREEN_PERMS = new Set([
   "FrmCategory", "FrmSupplier", "FrmCustomer", "FrmBranch",
   "FrmDeletedRecords",
   "FrmSalesPerson", "FrmPromotion", "FrmSalesTarget",
+  "FrmMoneyAccount", "FrmCashTransfer",
 ]);
 
 // A superuser bypasses every permission check and can do everything:

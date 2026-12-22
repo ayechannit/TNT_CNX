@@ -29,6 +29,9 @@ const stockGroupRoutes = require("./routes/stockGroup");
 const salesTargetRoutes = require("./routes/salesTarget");
 const promotionRoutes = require("./routes/promotion");
 const { check: checkPromotion } = require("./controllers/promotionController");
+const moneyAccount = require("./routes/moneyAccount");
+const cashTransferRoutes = require("./routes/cashTransfer");
+const paymentRoutes = require("./routes/payment");
 
 const app = express();
 app.use(cors());
@@ -79,10 +82,19 @@ app.use("/api/sale-returns", requireScreen(["FrmSaleReturn", "FrmSaleReturnList"
 app.get("/api/promotions/check", requireScreen(["FrmSale"]), checkPromotion);
 app.use("/api/promotions", requireScreen(["FrmPromotion"]), promotionRoutes);
 app.use("/api/sales-targets", requireScreen(["FrmSalesTarget"]), salesTargetRoutes);
+// Phase 5: cash & bank. The account names are open to every signed-in user
+// (the Sale / Purchase / Expense screens pick from them); Payments is
+// superuser-only, as in MDY.
+app.get("/api/money-accounts/options", moneyAccount.options);
+app.use("/api/money-accounts", requireScreen(["FrmMoneyAccount"]), moneyAccount.router);
+app.use("/api/cash-transfers", requireScreen(["FrmCashTransfer"]), cashTransferRoutes);
+app.use("/api/payments", requireScreen([]), paymentRoutes);
 app.use("/api/deleted-records", requireScreen(["FrmDeletedRecords"]), deletedRecordsRoutes);
 app.use("/api/reports", requireScreen(["FrmReport", "FrmSaleReport", "FrmPurchaseReport", "FrmStockAdjustReport"]), reportsRoutes);
 
 app.use((err, req, res, next) => {
+  // A 400 raised on purpose (e.g. an unknown money account) is the user's to see.
+  if (err.status === 400 && err.expose) return res.status(400).json({ error: err.message });
   console.error(err);
   res.status(500).json({ error: "Internal server error" });
 });

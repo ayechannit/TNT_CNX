@@ -14,6 +14,8 @@ import AddCustomerModal from "../components/AddCustomerModal";
 import PhoneCallLink from "../components/PhoneCallLink";
 import RowActionsMenu from "../components/RowActionsMenu";
 import LoadingOverlay from "../components/LoadingOverlay";
+import AccountSelect from "../components/AccountSelect";
+import MarkPaidModal from "../components/MarkPaidModal";
 import { EyeIcon, EditIcon, PrinterIcon, CheckCircleIcon, UndoIcon, TruckIcon, TrashIcon } from "../components/icons";
 import { todayStr } from "../lib/today";
 import { stockLabel } from "../lib/stockLabel";
@@ -67,6 +69,9 @@ export default function SalePage() {
   const [promoBusy, setPromoBusy] = useState(false);
   const [tax, setTax] = useState(0);
   const [paid, setPaid] = useState(0);
+  // Where the money paid went (blank = the branch's cash drawer).
+  const [accountId, setAccountId] = useState("");
+  const [payingSale, setPayingSale] = useState(null);
   const [note, setNote] = useState("");
   const [optic, setOptic] = useState(emptyOptic);
   const [error, setError] = useState("");
@@ -175,11 +180,11 @@ export default function SalePage() {
 
   useEffect(() => { setPage(1); }, [historyView, fromDate, toDate, historySearch, pageSize]);
 
-  async function handleMarkPaid(saleId) {
-    if (!window.confirm("Are you sure you want to mark this voucher as paid?")) return;
+  async function handleMarkPaid(sale, payAccountId) {
+    setPayingSale(null);
     setHistoryError("");
     try {
-      await api.markSalePaid(saleId);
+      await api.markSalePaid(sale.SaleID, payAccountId);
       loadHistory();
     } catch (err) {
       setHistoryError(err.message);
@@ -265,6 +270,7 @@ export default function SalePage() {
       setSalesPersonId(sale.SalesPersonID || "");
       setTax(Number(sale.Tax) || 0);
       setPaid(Number(sale.Paid) || 0);
+      setAccountId(sale.accountId || "");
       setNote(sale.Note || "");
       setItems(
         sale.items.map((d) => ({
@@ -398,6 +404,7 @@ export default function SalePage() {
     setSavedMemberId("");
     setTax(0);
     setPaid(0);
+    setAccountId("");
     setNote("");
     setOptic(emptyOptic);
     setEditingSaleId(null);
@@ -424,6 +431,7 @@ export default function SalePage() {
         promotionCode: promo ? promo.code : "",
         tax: Number(tax) || 0,
         paid: Number(paid) || 0,
+        accountId: accountId || undefined,
         note,
         items: items.map((i) => ({ stockId: i.stockId, qty: Number(i.qty), price: Number(i.price) })),
         // Any power field counts (it used to be Sphere only, which dropped a
@@ -509,6 +517,10 @@ export default function SalePage() {
         </div>
       </div>
 
+      {payingSale && (
+        <MarkPaidModal voucher={payingSale.SaleCode} branchId={payingSale.BranchID} moneyIn
+          onConfirm={(acc) => handleMarkPaid(payingSale, acc)} onCancel={() => setPayingSale(null)} />
+      )}
       {showAddCustomer && (
         <AddCustomerModal
           initialName={customerSearchText}
@@ -664,6 +676,10 @@ export default function SalePage() {
               <span className="summary-label">Paid</span>
               <input type="number" className="summary-input" value={paid} onChange={(e) => setPaid(e.target.value)} />
             </div>
+            <div className="summary-row">
+              <span className="summary-label">Paid To</span>
+              <AccountSelect value={accountId} onChange={setAccountId} branchId={branchId} />
+            </div>
             <div className="summary-row leftover-row">
               <span className="summary-label">Leftover</span>
               <span className="summary-value">{leftover.toLocaleString()}</span>
@@ -747,7 +763,7 @@ export default function SalePage() {
                         : []),
                       { label: "Print", icon: <PrinterIcon />, onClick: () => handlePrint(h.SaleID) },
                       ...(historyView === "unpaid"
-                        ? [{ label: "Mark Paid", icon: <CheckCircleIcon />, onClick: () => handleMarkPaid(h.SaleID) }]
+                        ? [{ label: "Mark Paid", icon: <CheckCircleIcon />, onClick: () => setPayingSale(h) }]
                         : []),
                       ...(historyView === "paid"
                         ? [{ label: "Undo Paid", icon: <UndoIcon />, onClick: () => handleUndoPaid(h.SaleID) }]

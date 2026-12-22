@@ -9,6 +9,8 @@ import { printPurchaseVoucher } from "../lib/printVoucher";
 import PurchaseDetailModal from "../components/PurchaseDetailModal";
 import RowActionsMenu from "../components/RowActionsMenu";
 import LoadingOverlay from "../components/LoadingOverlay";
+import AccountSelect from "../components/AccountSelect";
+import MarkPaidModal from "../components/MarkPaidModal";
 import { EyeIcon, EditIcon, PrinterIcon, CheckCircleIcon, TrashIcon } from "../components/icons";
 import { todayStr } from "../lib/today";
 import { stockLabel } from "../lib/stockLabel";
@@ -26,6 +28,9 @@ export default function PurchasePage() {
   const [discount, setDiscount] = useState(0);
   const [tax, setTax] = useState(0);
   const [paid, setPaid] = useState(0);
+  // Where the money paid came from (blank = the branch's cash drawer).
+  const [accountId, setAccountId] = useState("");
+  const [payingPurchase, setPayingPurchase] = useState(null);
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -91,11 +96,11 @@ export default function PurchasePage() {
 
   useEffect(() => { setPage(1); }, [historyView, fromDate, toDate, historySearch, pageSize]);
 
-  async function handleMarkPaid(purchaseId) {
-    if (!window.confirm("Are you sure you want to mark this voucher as paid?")) return;
+  async function handleMarkPaid(purchase, payAccountId) {
+    setPayingPurchase(null);
     setHistoryError("");
     try {
-      await api.markPurchasePaid(purchaseId);
+      await api.markPurchasePaid(purchase.PurchaseID, payAccountId);
       loadHistory();
     } catch (err) {
       setHistoryError(err.message);
@@ -145,6 +150,7 @@ export default function PurchasePage() {
       setDiscount(Number(purchase.Discount) || 0);
       setTax(Number(purchase.Tax) || 0);
       setPaid(Number(purchase.Paid) || 0);
+      setAccountId(purchase.accountId || "");
       setNote(purchase.Note || "");
       setItems(
         purchase.items.map((d) => ({
@@ -196,6 +202,7 @@ export default function PurchasePage() {
     setDiscount(0);
     setTax(0);
     setPaid(0);
+    setAccountId("");
     setNote("");
     setEditingPurchaseId(null);
     setEditingPurchaseCode("");
@@ -216,6 +223,7 @@ export default function PurchasePage() {
         discount: Number(discount) || 0,
         tax: Number(tax) || 0,
         paid: Number(paid) || 0,
+        accountId: accountId || undefined,
         note,
         items: items.map((i) => ({ stockId: i.stockId, qty: Number(i.qty), price: Number(i.price) })),
       };
@@ -341,6 +349,10 @@ export default function PurchasePage() {
               <span className="summary-label">Paid</span>
               <input type="number" className="summary-input" value={paid} onChange={(e) => setPaid(e.target.value)} />
             </div>
+            <div className="summary-row">
+              <span className="summary-label">Paid From</span>
+              <AccountSelect value={accountId} onChange={setAccountId} branchId={branchId} />
+            </div>
             <div className="summary-row leftover-row">
               <span className="summary-label">Leftover</span>
               <span className="summary-value">{leftover.toLocaleString()}</span>
@@ -416,7 +428,7 @@ export default function PurchasePage() {
                       { label: "Edit", icon: <EditIcon />, onClick: () => handleEdit(h.PurchaseID) },
                       { label: "Print", icon: <PrinterIcon />, onClick: () => handlePrint(h.PurchaseID) },
                       ...(historyView === "unpaid"
-                        ? [{ label: "Mark Paid", icon: <CheckCircleIcon />, onClick: () => handleMarkPaid(h.PurchaseID) }]
+                        ? [{ label: "Mark Paid", icon: <CheckCircleIcon />, onClick: () => setPayingPurchase(h) }]
                         : []),
                       ...(can("DeletePurchase")
                         ? [{ label: "Delete", icon: <TrashIcon />, onClick: () => handleDeletePurchase(h.PurchaseID), danger: true }]
@@ -436,6 +448,10 @@ export default function PurchasePage() {
           onPageChange={setPage} onPageSizeChange={setPageSize} />
       </div>
 
+      {payingPurchase && (
+        <MarkPaidModal voucher={payingPurchase.PurchaseCode} branchId={payingPurchase.BranchID}
+          onConfirm={(acc) => handleMarkPaid(payingPurchase, acc)} onCancel={() => setPayingPurchase(null)} />
+      )}
       {viewingPurchase && <PurchaseDetailModal purchase={viewingPurchase} onClose={() => setViewingPurchase(null)} />}
     </div>
   );

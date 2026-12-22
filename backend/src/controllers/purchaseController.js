@@ -2,6 +2,7 @@ const pool = require("../db/pool");
 const { SQL_NOW, localToday } = require("../lib/localTime");
 const { changeStockBalance, itemErrors } = require("../lib/stockBalance");
 const { sessionUser, flagRows, unflag, RestoreError } = require("../lib/softDelete");
+const { setPaymentAccount, paymentAccountOf } = require("../lib/moneyAccount");
 const { parsePagination } = require("../lib/pagination");
 
 // Replicates Gen_NewPurchaseId: BranchNo + "_P" + YYYYMMDD + 4-digit sequence.
@@ -93,7 +94,8 @@ async function getById(req, res, next) {
        WHERE d."PurchaseHDRID" = $1`,
       [req.params.id]
     );
-    res.json({ ...rows[0], items: detailRes.rows });
+    const accountId = await paymentAccountOf(pool, rows[0].PurchaseCode, "PURCHASE");
+    res.json({ ...rows[0], accountId, items: detailRes.rows });
   } catch (err) {
     next(err);
   }
@@ -158,6 +160,7 @@ async function create(req, res, next) {
         [purchaseCode, purchaseDate, paid, user, body.branchId]
       );
     }
+    await setPaymentAccount(client, purchaseCode, body.accountId);
 
     await client.query("COMMIT");
     res.status(201).json({ purchaseId, purchaseCode, totalAmount, paid, leftover, status });
@@ -231,6 +234,7 @@ async function update(req, res, next) {
         [existing.PurchaseCode, purchaseDate, paid, user, body.branchId]
       );
     }
+    await setPaymentAccount(client, existing.PurchaseCode, body.accountId);
 
     await client.query("COMMIT");
     res.json({ purchaseId: Number(id), purchaseCode: existing.PurchaseCode, totalAmount, paid, leftover, status });
@@ -268,6 +272,7 @@ async function markPaid(req, res, next) {
        VALUES ($1, ${SQL_NOW}, $2, 'CREDITPAID', $3, ${SQL_NOW}, $4)`,
       [purchase.PurchaseCode, Math.abs(purchase.LeftOver), user, purchase.BranchID]
     );
+    await setPaymentAccount(client, purchase.PurchaseCode, req.body && req.body.accountId);
 
     await client.query("COMMIT");
     res.json({ ok: true });

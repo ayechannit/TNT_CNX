@@ -3,6 +3,7 @@ const { SQL_NOW, localToday } = require("../lib/localTime");
 const { changeStockBalance, itemErrors } = require("../lib/stockBalance");
 const { parsePagination } = require("../lib/pagination");
 const { sessionUser, flagRows, unflag, RestoreError } = require("../lib/softDelete");
+const { setPaymentAccount, paymentAccountOf } = require("../lib/moneyAccount");
 const { PromotionError, applyPromotion, lineDiscount, promotionItems } = require("../lib/promotion");
 
 // Replicates Gen_NewSaleId: BranchNo + "_S" + YYYYMMDD + 4-digit sequence,
@@ -133,8 +134,9 @@ async function getById(req, res, next) {
       promotionItemsList = await promotionItems(pool, rows[0].PromotionID);
     }
 
+    const accountId = await paymentAccountOf(pool, rows[0].SaleCode, "SALE");
     res.json({
-      ...rows[0], PromotionCode, promotionItems: promotionItemsList,
+      ...rows[0], PromotionCode, promotionItems: promotionItemsList, accountId,
       items: detailRes.rows, optic: opticRes.rows[0] || null,
     });
   } catch (err) {
@@ -242,6 +244,7 @@ async function writeSaleContents(client, { saleId, saleCode, saleDate, body, use
       [saleCode, saleDate, totals.leftover, user, body.branchId]
     );
   }
+  await setPaymentAccount(client, saleCode, body.accountId);
 }
 
 async function create(req, res, next) {
@@ -318,6 +321,7 @@ async function markPaid(req, res, next) {
        VALUES ($1, ${SQL_NOW}, $2, 'DEBITPAID', $3, ${SQL_NOW}, $4)`,
       [sale.SaleCode, Math.abs(sale.LeftOver), user, sale.BranchID]
     );
+    await setPaymentAccount(client, sale.SaleCode, req.body && req.body.accountId);
 
     await client.query("COMMIT");
     res.json({ ok: true });

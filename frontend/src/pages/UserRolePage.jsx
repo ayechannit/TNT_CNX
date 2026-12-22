@@ -19,12 +19,14 @@ const SCREEN_PERMISSIONS = [
   { key: "FrmTransfer", label: "Transfer" },
   { key: "FrmTransferList", label: "Transfer List" },
   { key: "FrmExpense", label: "Expense" },
+  { key: "FrmCashTransfer", label: "Cash Transfer" },
   { key: "FrmCategory", label: "Category" },
   { key: "FrmSupplier", label: "Supplier" },
   { key: "FrmCustomer", label: "Customer" },
   { key: "FrmSalesPerson", label: "Sales Persons" },
   { key: "FrmBranch", label: "Branch" },
   { key: "FrmExpenseType", label: "Expense Type" },
+  { key: "FrmMoneyAccount", label: "Money Accounts" },
   { key: "FrmUser", label: "User Management" },
   { key: "FrmUserRole", label: "User Roles" },
   { key: "FrmReport", label: "Reports" },
@@ -67,6 +69,8 @@ const DELETE_PERMISSIONS = [
   { key: "DeleteSalesPerson", label: "Delete Sales Person" },
   { key: "DeleteSalesTarget", label: "Delete Sales Target" },
   { key: "DeletePromotion", label: "Delete Promotion" },
+  { key: "DeleteMoneyAccount", label: "Delete Money Account" },
+  { key: "DeleteCashTransfer", label: "Delete Cash Transfer" },
 ];
 
 const OTHER_PERMISSIONS = [

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
+import AccountSelect from "../components/AccountSelect";
 import { can } from "../lib/authStorage";
 import SearchableSelect from "../components/SearchableSelect";
 import PaginationBar from "../components/PaginationBar";
@@ -19,6 +20,7 @@ const emptyForm = {
   expensedate: todayStr(),
   description: "",
   amount: "",
+  AccountID: "",
 };
 
 export default function ExpensePage() {
@@ -81,6 +83,7 @@ export default function ExpensePage() {
       expensedate: row.expensedate ? row.expensedate.slice(0, 10) : "",
       description: row.description,
       amount: row.amount,
+      AccountID: row.AccountID || "",
     });
   }
 
@@ -111,6 +114,7 @@ export default function ExpensePage() {
         description: form.description,
         amount: Number(form.amount),
         branchid: branchId,
+        AccountID: form.AccountID || "",
         user: "web",
       };
       if (form.expenseid) {
@@ -170,6 +174,10 @@ export default function ExpensePage() {
         <input type="number" value={form.amount}
           onChange={(e) => setForm({ ...form, amount: e.target.value })} />
 
+        <label>Paid From</label>
+        <AccountSelect value={form.AccountID} branchId={branchId} className=""
+          onChange={(v) => setForm({ ...form, AccountID: v })} />
+
         <div className="button-row" style={{ marginTop: 16, borderBottom: "none", paddingBottom: 0 }}>
           <button className="btn-primary" onClick={save} disabled={saving}>
             {saving ? "Saving..." : form.expenseid ? "Update" : "Save"}
@@ -211,6 +219,7 @@ export default function ExpensePage() {
               <th>Type</th>
               <th>Description</th>
               <th>Amount</th>
+              <th>Paid From</th>
               <th>By</th>
               <th>Actions</th>
             </tr>
@@ -222,6 +231,7 @@ export default function ExpensePage() {
                 <td>{h.expensetype}</td>
                 <td>{h.description}</td>
                 <td className="num">{Number(h.amount).toLocaleString()}</td>
+                <td>{h.AccountName || "Cash drawer"}</td>
                 <td>{h.createuser}</td>
                 <td className="sale-actions">
                   <RowActionsMenu
@@ -236,7 +246,7 @@ export default function ExpensePage() {
               </tr>
             ))}
             {history.length === 0 && !historyLoading && (
-              <tr><td colSpan={6} className="muted">No expenses found.</td></tr>
+              <tr><td colSpan={7} className="muted">No expenses found.</td></tr>
             )}
           </tbody>
         </table>

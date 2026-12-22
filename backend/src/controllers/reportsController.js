@@ -4,6 +4,7 @@ const { heldPerms, isSuperuser } = require("../middleware/requireScreen");
 const { HISTORY_SQL } = require("../lib/prescription");
 const { ROW_LIMIT, need, opt, SALE_LINES } = require("../lib/reportSql");
 const { MORE_REPORTS } = require("./moreReports");
+const { FN_REPORTS } = require("./fnReports");
 
 // Reporting layer ported from the ~45 legacy R_* stored procedures.
 //
@@ -1295,7 +1296,18 @@ const REPORTS = {
   // Reports ported from MDY in Phase 4 (sales, customers, stock,
   // profitability, internal control).
   ...MORE_REPORTS,
+  // Cash & bank (Phase 5) and accounting (Phase 7): SQL in report_<key>().
+  ...FN_REPORTS,
 };
+
+// A report backed by a report_<key>() function returns one jsonb per row.
+function queryFor(report, q) {
+  const built = report.build(q);
+  if (!report.fn) return built;
+  const values = built.values;
+  const args = values.map((_, i) => `$${i + 1}`).join(", ");
+  return { text: `SELECT r FROM public.${report.fn}(${args}) r`, values, jsonRows: true };
+}
 
 // A report with a `perm` is shown only to superusers and users holding that
 // formname; every other report is open to anyone who can reach Reports.
@@ -1324,8 +1336,9 @@ async function run(req, res, next) {
     if (!(await allowedFor(req.user))(report)) {
       return res.status(403).json({ error: "You do not have permission to view this report." });
     }
-    const { text, values } = report.build(req.query);
-    const { rows } = await pool.query(text, values);
+    const { text, values, jsonRows } = queryFor(report, req.query);
+    const result = await pool.query(text, values);
+    const rows = jsonRows ? result.rows.map((x) => x.r) : result.rows;
     // Every report query ends in LIMIT ROW_LIMIT, so hitting exactly that
     // count means there may be more rows than shown - flag it rather than
     // silently presenting a partial result as complete.

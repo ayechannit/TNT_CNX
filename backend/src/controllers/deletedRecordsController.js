@@ -108,6 +108,17 @@ const TYPES = {
     select: `r."PromotionID" AS id, r."Code", r."Name", r."FromDate", r."ToDate"`,
     map: (r) => ({ title: r.Code, detail: `${r.Name} (${r.FromDate} to ${r.ToDate})` }),
   },
+  moneyaccount: {
+    label: "Money Account", table: "MoneyAccount", id: "AccountID", perm: "DeleteMoneyAccount",
+    select: `r."AccountID" AS id, r."Name", r."Kind", r."OpeningBalance"`,
+    map: (r) => ({ title: r.Name, detail: r.Kind === "CASH" ? "Cash drawer" : "Bank / mobile pay", amount: r.OpeningBalance }),
+  },
+  cashtransfer: {
+    label: "Cash Transfer", table: "MoneyTransfer", id: "MoneyTransferID", perm: "DeleteCashTransfer",
+    select: `r."MoneyTransferID" AS id, r."TransferDate", r."Amount", f."Name" AS "FromName", t."Name" AS "ToName"`,
+    join: `LEFT JOIN "MoneyAccount" f ON f."AccountID" = r."FromAccountID" LEFT JOIN "MoneyAccount" t ON t."AccountID" = r."ToAccountID"`,
+    map: (r) => ({ title: `CT-${r.id}`, detail: `${r.TransferDate} ${r.FromName || ""} to ${r.ToName || ""}`, amount: r.Amount }),
+  },
   user: {
     label: "User", table: "UserMaster", id: "UserID", perm: "DeleteUser",
     select: `r."UserID" AS id, r."UserName", r."RealName"`,

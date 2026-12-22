@@ -2,6 +2,10 @@ const pool = require("../db/pool");
 const { localNow, SQL_NOW } = require("../lib/localTime");
 const { sessionUser, RestoreError } = require("../lib/softDelete");
 const { parsePagination } = require("../lib/pagination");
+const { accountError } = require("../lib/moneyAccount");
+
+// Blank account = the branch's cash drawer (migration 012).
+const accountOf = (body) => (body.AccountID === undefined || body.AccountID === "" ? null : body.AccountID);
 
 async function list(req, res, next) {
   try {
@@ -39,10 +43,11 @@ async function list(req, res, next) {
     const dataParams = [...params, pageSize, offset];
     const { rows } = await pool.query(
       `SELECT e.expenseid, e.expensetypeid, e.expensedate, e.description, e.amount, e.branchid,
-              et.expensetype, b.branchname, e.createuser
+              et.expensetype, b.branchname, e.createuser, e."AccountID", ma."Name" AS "AccountName"
        FROM "Expense" e
        JOIN "ExpenseType" et ON e.expensetypeid = et.expensetypeid
        LEFT JOIN "Branch" b ON e.branchid = b.id
+       LEFT JOIN "MoneyAccount" ma ON ma."AccountID" = e."AccountID"
        WHERE ${whereSql}
        ORDER BY e.expensedate DESC, e.expenseid DESC
        LIMIT $${dataParams.length - 1} OFFSET $${dataParams.length}`,
@@ -69,15 +74,17 @@ async function create(req, res, next) {
   try {
     const body = req.body;
     const errors = validate(body);
+    const badAccount = await accountError(pool, accountOf(body));
+    if (badAccount) errors.push(badAccount);
     if (errors.length) return res.status(400).json({ errors });
 
     const now = localNow();
     const { rows } = await pool.query(
       `INSERT INTO "Expense"
-        (expensetypeid, expensedate, description, amount, status, createuser, createdate, updateuser, updatedate, branchid, "LastModifiedDate")
-       VALUES ($1,$2,$3,$4,'active',$5,$6,$5,$6,$7,$6)
+        (expensetypeid, expensedate, description, amount, status, createuser, createdate, updateuser, updatedate, branchid, "LastModifiedDate", "AccountID")
+       VALUES ($1,$2,$3,$4,'active',$5,$6,$5,$6,$7,$6,$8)
        RETURNING expenseid`,
-      [body.expensetypeid, body.expensedate, body.description.trim(), body.amount, sessionUser(req), now, body.branchid]
+      [body.expensetypeid, body.expensedate, body.description.trim(), body.amount, sessionUser(req), now, body.branchid, accountOf(body)]
     );
     res.status(201).json({ expenseid: rows[0].expenseid });
   } catch (err) {
@@ -90,15 +97,17 @@ async function update(req, res, next) {
     const id = req.params.id;
     const body = req.body;
     const errors = validate(body);
+    const badAccount = await accountError(pool, accountOf(body));
+    if (badAccount) errors.push(badAccount);
     if (errors.length) return res.status(400).json({ errors });
 
     const now = localNow();
     const { rowCount } = await pool.query(
       `UPDATE "Expense" SET
         expensetypeid = $1, expensedate = $2, description = $3, amount = $4,
-        updateuser = $5, updatedate = $6, branchid = $7, "LastModifiedDate" = $6
+        updateuser = $5, updatedate = $6, branchid = $7, "LastModifiedDate" = $6, "AccountID" = $9
        WHERE expenseid = $8 AND status <> 'delete'`,
-      [body.expensetypeid, body.expensedate, body.description.trim(), body.amount, sessionUser(req), now, body.branchid, id]
+      [body.expensetypeid, body.expensedate, body.description.trim(), body.amount, sessionUser(req), now, body.branchid, id, accountOf(body)]
     );
     if (rowCount === 0) return res.status(404).json({ error: "Not found" });
     res.json({ ok: true });

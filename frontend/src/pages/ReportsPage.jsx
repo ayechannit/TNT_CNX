@@ -40,10 +40,10 @@ function guessColumns(rows) {
 }
 
 const PARAM_LABELS = {
-  branchId: "Branch", customerId: "Customer", categoryId: "Category", supplierId: "Supplier", stockId: "Stock",
+  branchId: "Branch", glAccountId: "Ledger account", fiscalYear: "Fiscal year starting in", customerId: "Customer", categoryId: "Category", supplierId: "Supplier", stockId: "Stock",
   salesPersonId: "Sales Person", groupId: "Group",
   promotionCode: "Promotion Code", top: "How many (top)", cashierUserId: "Cashier", search: "Search",
-  asOfDate: "As of Date", stockCode: "Stock Code", reportType: "Report Type", filterBranchId: "Other Branch",
+  asOfDate: "As of Date", accountId: "Account", stockCode: "Stock Code", reportType: "Report Type", filterBranchId: "Other Branch",
 };
 
 // Does a row match every word typed in "Search in results"? Looks at what
@@ -76,6 +76,7 @@ export default function ReportsPage() {
   const [reportKey, setReportKey] = useState("");
   const [branches, setBranches] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
+  const [accounts, setAccounts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [groups, setGroups] = useState([]);
   const [salesPersons, setSalesPersons] = useState([]);
@@ -99,6 +100,7 @@ export default function ReportsPage() {
     }).catch((e) => setError(e.message));
     api.listEntity("branches", { pageSize: 1000 }).then((r) => setBranches(r.data)).catch(() => {});
     api.listEntity("suppliers", { pageSize: 1000 }).then((r) => setSuppliers(r.data)).catch(() => {});
+    api.listMoneyAccountOptions().then(setAccounts).catch(() => {});
     api.getCategories().then((data) => setCategories(data)).catch(() => {});
     api.listEntity("stock-groups", { pageSize: 1000 }).then((r) => setGroups(r.data)).catch(() => {});
     api.listEntity("sales-persons", { pageSize: 1000 }).then((r) => setSalesPersons(r.data)).catch(() => {});
@@ -116,8 +118,9 @@ export default function ReportsPage() {
       // A date / branch already picked on another report is kept (a blank
       // branch only where the report allows all branches).
       if (kept !== undefined && (kept !== "" || !p.required)) defaults[p.name] = kept;
-      // An explicit default wins (e.g. Top Selling: 50).
+      // An explicit default wins (accounting reports default to all branches).
       else if (p.default !== undefined) defaults[p.name] = p.default;
+      else if (p.type === "year") defaults[p.name] = String(new Date().getFullYear());
       else if (p.type === "date" && p.name.toLowerCase().includes("from")) defaults[p.name] = monthStartStr();
       else if (p.type === "date") defaults[p.name] = todayStr();
       else if (p.type === "branch" && branches.length > 0) defaults[p.name] = branches[0].id;
@@ -185,12 +188,14 @@ export default function ReportsPage() {
       if (p.type === "salesperson") return "All sales persons";
       if (p.type === "stock") return "All stock";
       if (p.type === "supplier") return "All suppliers";
+      if (p.type === "account") return "All accounts";
       if (p.type === "select") return "All";
       return "";
     }
     if (p.type === "stock") return pickedStock?.label || value;
     if (p.type === "branch") return branches.find((b) => String(b.id) === String(value))?.branchname || value;
     if (p.type === "supplier") return suppliers.find((s) => String(s.SupplierID) === String(value))?.SupplierName || value;
+    if (p.type === "account") return accounts.find((a) => String(a.AccountID) === String(value))?.Name || value;
     if (p.type === "category") return categories.find((c) => String(c.CategoryID) === String(value))?.CategoryName || value;
     if (p.type === "group") return groups.find((g) => String(g.GroupID) === String(value))?.GroupName || value;
     if (p.type === "salesperson") return salesPersons.find((sp) => String(sp.SalesPersonID) === String(value))?.Name || value;
@@ -284,6 +289,19 @@ export default function ReportsPage() {
           placeholder={p.required ? "Choose a supplier" : "All suppliers"}
         />
       );
+    }
+    if (p.type === "account") {
+      return (
+        <SearchableSelect
+          value={value}
+          onChange={(v) => setParam(p.name, v)}
+          options={accounts.map((a) => ({ value: a.AccountID, label: a.Name }))}
+          placeholder="All accounts"
+        />
+      );
+    }
+    if (p.type === "year") {
+      return <input className="reports-input" type="number" min="2000" max="2100" value={value} onChange={(e) => setParam(p.name, e.target.value)} />;
     }
     if (p.type === "category") {
       return (
