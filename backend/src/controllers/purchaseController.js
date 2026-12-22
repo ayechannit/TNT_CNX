@@ -1,6 +1,7 @@
 const pool = require("../db/pool");
 const { SQL_NOW, localToday } = require("../lib/localTime");
 const { changeStockBalance, itemErrors } = require("../lib/stockBalance");
+const { sessionUser, flagRows, unflag, RestoreError } = require("../lib/softDelete");
 const { parsePagination } = require("../lib/pagination");
 
 // Replicates Gen_NewPurchaseId: BranchNo + "_P" + YYYYMMDD + 4-digit sequence.
@@ -278,15 +279,16 @@ async function markPaid(req, res, next) {
   }
 }
 
-// Deletes a purchase entirely: reverses stock increases and removes the
-// header/detail/payment rows - matches the legacy PurchaseList "Remove" action.
+// Deletes a purchase (soft delete, restorable from Deleted Records):
+// reverses stock increases and hides the header/detail/payment rows - the
+// legacy PurchaseList "Remove" action, kept.
 async function remove(req, res, next) {
   const client = await pool.connect();
   try {
     const { id } = req.params;
     await client.query("BEGIN");
 
-    const purchaseRes = await client.query(`SELECT "PurchaseCode","BranchID" FROM "PurchaseHdr" WHERE "PurchaseID" = $1`, [id]);
+    const purchaseRes = await client.query(`SELECT "PurchaseCode","BranchID" FROM "PurchaseHdr" WHERE "PurchaseID" = $1 FOR UPDATE`, [id]);
     if (purchaseRes.rows.length === 0) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Purchase not found" }); }
     const purchase = purchaseRes.rows[0];
 
@@ -295,9 +297,11 @@ async function remove(req, res, next) {
       await changeStockBalance(client, d.StockCode, purchase.BranchID, -d.Qty);
     }
 
-    await client.query(`DELETE FROM "Payment" WHERE code = $1`, [purchase.PurchaseCode]);
-    await client.query(`DELETE FROM "PurchaseDtl" WHERE "PurchaseHDRID" = $1`, [id]);
-    await client.query(`DELETE FROM "PurchaseHdr" WHERE "PurchaseID" = $1`, [id]);
+    const user = sessionUser(req);
+    const ref = `purchase:${id}`;
+    await flagRows(client, "Payment", `code = $3`, [purchase.PurchaseCode], user, ref);
+    await flagRows(client, "PurchaseDtl", `"PurchaseHDRID" = $3`, [id], user, ref);
+    await flagRows(client, "PurchaseHdr", `"PurchaseID" = $3`, [id], user, ref);
 
     await client.query("COMMIT");
     res.json({ ok: true });
@@ -309,4 +313,20 @@ async function remove(req, res, next) {
   }
 }
 
-module.exports = { list, getById, create, update, markPaid, remove };
+// Restores a deleted purchase inside the caller's transaction: brings back
+// its rows and adds its stock again.
+async function restore(client, id) {
+  const res = await client.query(
+    `SELECT "BranchID" FROM "PurchaseHdr_all" WHERE "PurchaseID" = $1 AND "IsDeleted" FOR UPDATE`, [id]);
+  if (res.rows.length === 0) throw new RestoreError("Deleted purchase not found", 404);
+  const purchase = res.rows[0];
+
+  await unflag(client, `purchase:${id}`);
+
+  const detailRes = await client.query(`SELECT "StockCode","Qty" FROM "PurchaseDtl" WHERE "PurchaseHDRID" = $1`, [id]);
+  for (const d of detailRes.rows) {
+    await changeStockBalance(client, d.StockCode, purchase.BranchID, d.Qty);
+  }
+}
+
+module.exports = { list, getById, create, update, markPaid, remove, restore };

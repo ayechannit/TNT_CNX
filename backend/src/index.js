@@ -22,6 +22,7 @@ const transferRoutes = require("./routes/transfer");
 const returnRoutes = require("./routes/return");
 const saleReturnRoutes = require("./routes/saleReturn");
 const reportsRoutes = require("./routes/reports");
+const deletedRecordsRoutes = require("./routes/deletedRecords");
 
 const app = express();
 app.use(cors());
@@ -61,6 +62,7 @@ app.use("/api/stock-adjustments", requireScreen(["FrmStockAdjust"]), stockAdjust
 app.use("/api/transfers", requireScreen(["FrmTransfer", "FrmTransferList"]), transferRoutes);
 app.use("/api/returns", requireScreen(["FrmReturn", "FrmReturnList"]), returnRoutes);
 app.use("/api/sale-returns", requireScreen(["FrmSaleReturn", "FrmSaleReturnList"]), saleReturnRoutes);
+app.use("/api/deleted-records", requireScreen(["FrmDeletedRecords"]), deletedRecordsRoutes);
 app.use("/api/reports", requireScreen(["FrmReport", "FrmSaleReport", "FrmPurchaseReport", "FrmStockAdjustReport"]), reportsRoutes);
 
 app.use((err, req, res, next) => {

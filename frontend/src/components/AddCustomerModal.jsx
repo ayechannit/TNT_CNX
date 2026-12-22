@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api } from "../api/client";
+import DuplicateWarning from "./DuplicateWarning";
 import "./SaleDetailModal.css";
 
 function generateMemberId() {
@@ -22,6 +23,7 @@ export default function AddCustomerModal({ initialName = "", onClose, onCreated 
   const [memberID, setMemberID] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [duplicates, setDuplicates] = useState(null);
 
   function toggleMember(checked) {
     setIsMember(checked);
@@ -31,6 +33,22 @@ export default function AddCustomerModal({ initialName = "", onClose, onCreated 
   async function save() {
     setError("");
     if (!name.trim()) { setError("Please enter the customer's name."); return; }
+    // Warn when another customer already has this phone number; staff can
+    // pick that customer instead of creating a duplicate.
+    if (phone) {
+      try {
+        const { matches } = await api.findCustomerDuplicates({ phone });
+        if (matches.length) { setDuplicates(matches); return; }
+      } catch (err) {
+        setError(err.message);
+        return;
+      }
+    }
+    await doSave();
+  }
+
+  async function doSave() {
+    setDuplicates(null);
     setSaving(true);
     try {
       const body = {
@@ -40,7 +58,7 @@ export default function AddCustomerModal({ initialName = "", onClose, onCreated 
         memberID: isMember ? memberID : null,
       };
       const result = await api.createEntity("customers", body);
-      onCreated({ PatientID: result.PatientID, PatientName: body.PatientName, memberID: body.memberID });
+      onCreated({ PatientID: result.PatientID, PatientName: body.PatientName, PhoneNo: body.PhoneNo, Age: body.Age, memberID: body.memberID });
     } catch (err) {
       setError(err.message);
       setSaving(false);
@@ -48,6 +66,7 @@ export default function AddCustomerModal({ initialName = "", onClose, onCreated 
   }
 
   return (
+    <>
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-box" style={{ width: 420 }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
@@ -88,5 +107,17 @@ export default function AddCustomerModal({ initialName = "", onClose, onCreated 
         </div>
       </div>
     </div>
+      {duplicates && (
+        <DuplicateWarning
+          title="Possible duplicate customer"
+          intro={`These customers already have the phone number ${phone}:`}
+          matches={duplicates}
+          describe={(m) => [m.PatientName, m.PhoneNo, m.memberID && `Member ${m.memberID}`].filter(Boolean).join(" · ")}
+          onUse={(m) => onCreated({ ...m })}
+          onSaveAnyway={doSave}
+          onCancel={() => setDuplicates(null)}
+        />
+      )}
+    </>
   );
 }

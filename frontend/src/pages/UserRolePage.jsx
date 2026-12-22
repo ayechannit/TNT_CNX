@@ -27,6 +27,7 @@ const SCREEN_PERMISSIONS = [
   { key: "FrmUser", label: "User Management" },
   { key: "FrmUserRole", label: "User Roles" },
   { key: "FrmReport", label: "Reports" },
+  { key: "FrmDeletedRecords", label: "Deleted Records" },
 ];
 
 const REPORT_PERMISSIONS = [
@@ -35,8 +36,34 @@ const REPORT_PERMISSIONS = [
   { key: "FrmStockAdjustReport", label: "Stock Adjustment Report" },
 ];
 
+// Who may add new customers/suppliers. Create Customer also controls the
+// Sale screen's "+ New" customer button.
+const CREATE_PERMISSIONS = [
+  { key: "CreateCustomer", label: "Create Customer" },
+  { key: "CreateSupplier", label: "Create Supplier" },
+];
+
+// Every delete is a soft delete; whoever may delete a kind of record may
+// also restore it from the Deleted Records screen. (These replace the old
+// single "Allow Delete" permission - migration 006 gave its holders the six
+// voucher deletes.)
+const DELETE_PERMISSIONS = [
+  { key: "DeleteSale", label: "Delete Sale" },
+  { key: "DeletePurchase", label: "Delete Purchase" },
+  { key: "DeleteReturn", label: "Delete Return / Damage" },
+  { key: "DeleteSaleReturn", label: "Delete Sale Return" },
+  { key: "DeleteTransfer", label: "Delete Transfer" },
+  { key: "DeleteExpense", label: "Delete Expense" },
+  { key: "DeleteStock", label: "Delete Stock" },
+  { key: "DeleteCustomer", label: "Delete Customer" },
+  { key: "DeleteSupplier", label: "Delete Supplier" },
+  { key: "DeleteCategory", label: "Delete Category" },
+  { key: "DeleteBranch", label: "Delete Branch" },
+  { key: "DeleteExpenseType", label: "Delete Expense Type" },
+  { key: "DeleteUser", label: "Delete User" },
+];
+
 const OTHER_PERMISSIONS = [
-  { key: "Delete", label: "Allow Delete" },
   { key: "EditSale", label: "Edit Sale Voucher" },
   { key: "FrmSaleDebit", label: "Sale Debit" },
   { key: "DisableSaleDate", label: "Disable changing sale date" },
@@ -136,6 +163,8 @@ export default function UserRolePage() {
         <>
           {renderGroup("Screens", SCREEN_PERMISSIONS)}
           {renderGroup("Reports", REPORT_PERMISSIONS)}
+          {renderGroup("Create Permissions", CREATE_PERMISSIONS)}
+          {renderGroup("Delete Permissions", DELETE_PERMISSIONS)}
           {renderGroup("Other Permissions", OTHER_PERMISSIONS)}
           {renderGroup("Branch Access", branches.map((b) => ({ key: `B_${b.id}`, label: b.branchname })))}
 

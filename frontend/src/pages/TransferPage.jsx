@@ -153,7 +153,7 @@ export default function TransferPage() {
   }
 
   async function handleDelete(id) {
-    if (!window.confirm("Are you sure you want to delete this transfer? This will restore stock and cannot be undone.")) return;
+    if (!window.confirm("Are you sure you want to delete this transfer? Its stock goes back to the sending branch. It can be restored from the Deleted Records screen.")) return;
     setHistoryError("");
     try {
       await api.deleteTransfer(id);
@@ -322,7 +322,7 @@ export default function TransferPage() {
                       ...(historyView === "in" && h.TransferStatus === "Open"
                         ? [{ label: "Receive", icon: <CheckCircleIcon />, onClick: () => handleReceive(h.TransferID) }]
                         : []),
-                      ...(historyView === "out" && h.TransferStatus === "Open" && can("Delete")
+                      ...(historyView === "out" && h.TransferStatus === "Open" && can("DeleteTransfer")
                         ? [{ label: "Delete", icon: <TrashIcon />, onClick: () => handleDelete(h.TransferID), danger: true }]
                         : []),
                     ]}

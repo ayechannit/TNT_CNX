@@ -9,6 +9,6 @@ router.get("/:id", getById);
 router.post("/", create);
 router.put("/:id", update);
 router.post("/:id/mark-paid", markPaid);
-router.delete("/:id", requirePermission("Delete"), remove);
+router.delete("/:id", requirePermission("DeletePurchase"), remove);
 
 module.exports = router;

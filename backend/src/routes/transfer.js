@@ -8,6 +8,6 @@ router.get("/", list);
 router.get("/:id", getById);
 router.post("/", create);
 router.post("/:id/receive", receive);
-router.delete("/:id", requirePermission("Delete"), remove);
+router.delete("/:id", requirePermission("DeleteTransfer"), remove);
 
 module.exports = router;

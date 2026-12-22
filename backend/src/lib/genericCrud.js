@@ -1,7 +1,9 @@
 const express = require("express");
 const pool = require("../db/pool");
-const { localNow } = require("./localTime");
+const { localNow, SQL_NOW } = require("./localTime");
 const { parsePagination } = require("./pagination");
+const { sessionUser } = require("./softDelete");
+const requirePermission = require("../middleware/requirePermission");
 
 /**
  * Builds a CRUD router for a simple master-data table.
@@ -18,10 +20,18 @@ const { parsePagination } = require("./pagination");
  *     table has no audit columns at all).
  *   listFilter: optional (query) => SQL condition string (or null) added to the list's WHERE,
  *     for fixed filters driven by a query flag. Must not interpolate user input.
+ *   softDelete: true - the table has IsDeleted/DeletedBy/DeletedDate (migration 006): the list
+ *     hides deleted rows and DELETE flags the row instead of removing it (restore lives in the
+ *     Deleted Records API).
+ *   deletePermission / createPermission: UserRole formname required for DELETE / POST.
  */
 function createCrudRouter(config) {
-  const { table, idColumn, columns, searchColumns = [], filterColumns = [], defaultSort, auditColumns, listFilter } = config;
+  const { table, idColumn, columns, searchColumns = [], filterColumns = [], defaultSort, auditColumns, listFilter,
+    softDelete = false, deletePermission, createPermission } = config;
   const router = express.Router();
+  const pass = (req, res, next) => next();
+  const canCreate = createPermission ? requirePermission(createPermission) : pass;
+  const canDelete = deletePermission ? requirePermission(deletePermission) : pass;
 
   router.get("/", async (req, res, next) => {
     try {
@@ -41,6 +51,7 @@ function createCrudRouter(config) {
         }
       }
 
+      if (softDelete) where.push(`NOT "IsDeleted"`);
       const extra = listFilter ? listFilter(req.query) : null;
       if (extra) where.push(`(${extra})`);
 
@@ -70,7 +81,7 @@ function createCrudRouter(config) {
     }
   });
 
-  router.post("/", async (req, res, next) => {
+  router.post("/", canCreate, async (req, res, next) => {
     try {
       const body = req.body;
       const cols = [...columns];
@@ -114,9 +125,14 @@ function createCrudRouter(config) {
     }
   });
 
-  router.delete("/:id", async (req, res, next) => {
+  router.delete("/:id", canDelete, async (req, res, next) => {
     try {
-      const { rowCount } = await pool.query(`DELETE FROM ${table} WHERE "${idColumn}" = $1`, [req.params.id]);
+      const { rowCount } = softDelete
+        ? await pool.query(
+            `UPDATE ${table} SET "IsDeleted" = true, "DeletedBy" = $2, "DeletedDate" = ${SQL_NOW}
+              WHERE "${idColumn}" = $1 AND NOT "IsDeleted"`,
+            [req.params.id, sessionUser(req)])
+        : await pool.query(`DELETE FROM ${table} WHERE "${idColumn}" = $1`, [req.params.id]);
       if (rowCount === 0) return res.status(404).json({ error: "Not found" });
       res.json({ ok: true });
     } catch (err) {

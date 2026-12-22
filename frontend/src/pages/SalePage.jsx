@@ -181,7 +181,7 @@ export default function SalePage() {
   }
 
   async function handleDeleteSale(saleId) {
-    if (!window.confirm("Are you sure you want to delete this voucher? This will restore stock and cannot be undone.")) return;
+    if (!window.confirm("Are you sure you want to delete this voucher? Its stock is put back. It can be restored from the Deleted Records screen.")) return;
     setHistoryError("");
     try {
       await api.deleteSale(saleId);
@@ -407,9 +407,11 @@ export default function SalePage() {
               noOptionsMessage={() => "No customer found - use \"+ New\" to add one"}
               loadOptions={loadCustomerOptions}
             />
-            <button type="button" className="btn-secondary customer-add-btn" onClick={() => setShowAddCustomer(true)}>
-              + New
-            </button>
+            {can("CreateCustomer") && (
+              <button type="button" className="btn-secondary customer-add-btn" onClick={() => setShowAddCustomer(true)}>
+                + New
+              </button>
+            )}
           </div>
           {selectedCustomer && (selectedCustomer.PhoneNo || selectedCustomer.Age) && (
             <div className="customer-phone-row">
@@ -656,7 +658,7 @@ export default function SalePage() {
                       ...(historyView === "order"
                         ? [{ label: "Mark Delivered", icon: <TruckIcon />, onClick: () => handleDeliver(h.SaleID) }]
                         : []),
-                      ...(can("Delete") && h.Status !== "RETURN"
+                      ...(can("DeleteSale") && h.Status !== "RETURN"
                         ? [{ label: "Delete", icon: <TrashIcon />, onClick: () => handleDeleteSale(h.SaleID), danger: true }]
                         : []),
                     ]}

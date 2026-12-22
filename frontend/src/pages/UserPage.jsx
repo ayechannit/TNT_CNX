@@ -20,6 +20,7 @@ export default function UserPage() {
           options: [{ value: "Y", label: "Yes" }, { value: "N", label: "No" }],
         },
       ]}
+      deletePermission="DeleteUser"
     />
   );
 }

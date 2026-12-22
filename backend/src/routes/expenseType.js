@@ -7,5 +7,7 @@ module.exports = createCrudRouter({
   searchColumns: ["expensetype"],
   filterColumns: ["status"],
   defaultSort: "expensetype",
+  softDelete: true,
+  deletePermission: "DeleteExpenseType",
   auditColumns: { createUser: "createuser", createDate: "createdate", updateUser: "updateuser", updateDate: "updatedate" },
 });

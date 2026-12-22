@@ -68,7 +68,7 @@ export default function ReturnPage() {
   useEffect(() => { setPage(1); }, [historyType, fromDate, toDate, historySearch, pageSize]);
 
   async function handleDelete(id) {
-    if (!window.confirm("Are you sure you want to delete this voucher? This will reverse stock and cannot be undone.")) return;
+    if (!window.confirm("Are you sure you want to delete this voucher? Its stock is reversed. It can be restored from the Deleted Records screen.")) return;
     setHistoryError("");
     try {
       await api.deleteReturn(id);
@@ -322,7 +322,7 @@ export default function ReturnPage() {
                   <RowActionsMenu
                     actions={[
                       { label: "View", icon: <EyeIcon />, onClick: () => handleView(h.ReturnID) },
-                      ...(can("Delete")
+                      ...(can("DeleteReturn")
                         ? [{ label: "Delete", icon: <TrashIcon />, onClick: () => handleDelete(h.ReturnID), danger: true }]
                         : []),
                     ]}

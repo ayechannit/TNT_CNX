@@ -1,6 +1,7 @@
 const pool = require("../db/pool");
 const { SQL_NOW, localToday } = require("../lib/localTime");
 const { changeStockBalance, itemErrors } = require("../lib/stockBalance");
+const { sessionUser, flagRows, unflag, RestoreError } = require("../lib/softDelete");
 const { parsePagination } = require("../lib/pagination");
 
 // Replicates Gen_NewReturnId: BranchNo + "_R" + YYYYMMDD + 4-digit sequence.
@@ -176,15 +177,16 @@ async function create(req, res, next) {
   }
 }
 
-// Deletes a return/damage entirely: reverses the stock decrease and removes
-// the header/detail/payment rows. No edit exists in the legacy app.
+// Deletes a return/damage (soft delete, restorable from Deleted Records):
+// reverses the stock decrease and hides the header/detail/payment rows.
+// No edit exists in the legacy app.
 async function remove(req, res, next) {
   const client = await pool.connect();
   try {
     const { id } = req.params;
     await client.query("BEGIN");
 
-    const returnRes = await client.query(`SELECT "ReturnCode","BranchID" FROM "ReturnHdr" WHERE "ReturnID" = $1`, [id]);
+    const returnRes = await client.query(`SELECT "ReturnCode","BranchID" FROM "ReturnHdr" WHERE "ReturnID" = $1 FOR UPDATE`, [id]);
     if (returnRes.rows.length === 0) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Return not found" }); }
     const ret = returnRes.rows[0];
 
@@ -193,9 +195,11 @@ async function remove(req, res, next) {
       await changeStockBalance(client, d.StockCode, ret.BranchID, d.Qty);
     }
 
-    await client.query(`DELETE FROM "Payment" WHERE code = $1`, [ret.ReturnCode]);
-    await client.query(`DELETE FROM "ReturnDtl" WHERE "ReturnHDRID" = $1`, [id]);
-    await client.query(`DELETE FROM "ReturnHdr" WHERE "ReturnID" = $1`, [id]);
+    const user = sessionUser(req);
+    const ref = `return:${id}`;
+    await flagRows(client, "Payment", `code = $3`, [ret.ReturnCode], user, ref);
+    await flagRows(client, "ReturnDtl", `"ReturnHDRID" = $3`, [id], user, ref);
+    await flagRows(client, "ReturnHdr", `"ReturnID" = $3`, [id], user, ref);
 
     await client.query("COMMIT");
     res.json({ ok: true });
@@ -207,4 +211,20 @@ async function remove(req, res, next) {
   }
 }
 
-module.exports = { list, getById, create, remove };
+// Restores a deleted return/damage inside the caller's transaction: brings
+// back its rows and takes its stock out again.
+async function restore(client, id) {
+  const res = await client.query(
+    `SELECT "BranchID" FROM "ReturnHdr_all" WHERE "ReturnID" = $1 AND "IsDeleted" FOR UPDATE`, [id]);
+  if (res.rows.length === 0) throw new RestoreError("Deleted return not found", 404);
+  const ret = res.rows[0];
+
+  await unflag(client, `return:${id}`);
+
+  const detailRes = await client.query(`SELECT "StockCode","Qty" FROM "ReturnDtl" WHERE "ReturnHDRID" = $1`, [id]);
+  for (const d of detailRes.rows) {
+    await changeStockBalance(client, d.StockCode, ret.BranchID, -d.Qty);
+  }
+}
+
+module.exports = { list, getById, create, remove, restore };

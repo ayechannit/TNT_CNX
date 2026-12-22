@@ -2,6 +2,7 @@ const pool = require("../db/pool");
 const { SQL_NOW, localToday } = require("../lib/localTime");
 const { changeStockBalance, itemErrors } = require("../lib/stockBalance");
 const { parsePagination } = require("../lib/pagination");
+const { sessionUser, flagRows, unflag, RestoreError } = require("../lib/softDelete");
 
 // Replicates Gen_NewSaleId: BranchNo + "_S" + YYYYMMDD + 4-digit sequence,
 // where the sequence is a running count of tracking rows in SaleNumberGenerator
@@ -51,7 +52,9 @@ async function list(req, res, next) {
       where += ` AND (h."SaleCode" ILIKE $${params.length} OR p."PatientName" ILIKE $${params.length})`;
     }
     if (view === "paid") where += ` AND h."Status" = 'PAID'`;
-    if (view === "unpaid") where += ` AND h."Status" = 'LEFTOVER'`;
+    // Unpaid also covers a sale with a return that still has something owed
+    // (a return first cancels the debt; whatever is left can be collected).
+    if (view === "unpaid") where += ` AND (h."Status" = 'LEFTOVER' OR (h."Status" = 'RETURN' AND COALESCE(h."LeftOver", 0) > 0))`;
     if (req.query.fromDate) {
       params.push(req.query.fromDate);
       where += ` AND h."SaleDate"::date >= $${params.length}`;
@@ -219,7 +222,8 @@ async function create(req, res, next) {
 
 // Settles the leftover on an unpaid (LEFTOVER) sale: marks it PAID and
 // records the settlement as a DEBITPAID payment, matching the legacy
-// SaleList "Paid" action exactly.
+// SaleList "Paid" action. A RETURN sale that still has something owed after
+// its return can be settled too; it keeps its RETURN status (MDY 0029).
 async function markPaid(req, res, next) {
   const client = await pool.connect();
   try {
@@ -227,16 +231,19 @@ async function markPaid(req, res, next) {
     const user = (req.user && req.user.userName) || req.body.user || "web";
     await client.query("BEGIN");
 
-    const saleRes = await client.query(`SELECT "SaleCode","LeftOver","TotalAmount","Status","BranchID" FROM "SaleHdr" WHERE "SaleID" = $1`, [id]);
+    const saleRes = await client.query(`SELECT "SaleCode","LeftOver","TotalAmount","Status","BranchID" FROM "SaleHdr" WHERE "SaleID" = $1 FOR UPDATE`, [id]);
     if (saleRes.rows.length === 0) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Sale not found" }); }
     const sale = saleRes.rows[0];
-    if (sale.Status !== "LEFTOVER") {
+    const owedAfterReturn = sale.Status === "RETURN" && Number(sale.LeftOver) > 0;
+    if (sale.Status !== "LEFTOVER" && !owedAfterReturn) {
       await client.query("ROLLBACK");
       return res.status(400).json({ error: "This sale is not marked Unpaid." });
     }
 
     await client.query(
-      `UPDATE "SaleHdr" SET "Status" = 'PAID', "Paid" = "TotalAmount", "LeftOver" = 0 WHERE "SaleID" = $1`,
+      owedAfterReturn
+        ? `UPDATE "SaleHdr" SET "Paid" = COALESCE("Paid", 0) + COALESCE("LeftOver", 0), "LeftOver" = 0 WHERE "SaleID" = $1`
+        : `UPDATE "SaleHdr" SET "Status" = 'PAID', "Paid" = "TotalAmount", "LeftOver" = 0 WHERE "SaleID" = $1`,
       [id]
     );
     await client.query(
@@ -263,9 +270,15 @@ async function undoPaid(req, res, next) {
     const { id } = req.params;
     await client.query("BEGIN");
 
-    const saleRes = await client.query(`SELECT "SaleCode","TotalAmount" FROM "SaleHdr" WHERE "SaleID" = $1`, [id]);
+    const saleRes = await client.query(`SELECT "SaleCode","TotalAmount","Status" FROM "SaleHdr" WHERE "SaleID" = $1 FOR UPDATE`, [id]);
     if (saleRes.rows.length === 0) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Sale not found" }); }
     const sale = saleRes.rows[0];
+    // Only a PAID sale can go back to Unpaid; a RETURN sale's numbers were
+    // changed by its return and must not be reset here.
+    if (sale.Status !== "PAID") {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ error: "Only a Paid voucher can be set back to Unpaid." });
+    }
 
     const debitRes = await client.query(
       `SELECT paidamount FROM "Payment" WHERE code = $1 AND tablename = 'DEBITPAID'`,
@@ -306,9 +319,9 @@ async function markDelivered(req, res, next) {
   }
 }
 
-// Deletes a sale entirely: restores stock balances, decrements sale counts,
-// and removes the header/detail/optic/payment rows - matching the legacy
-// SaleList "Remove" action.
+// Deletes a sale (soft delete, restorable from Deleted Records): restores
+// stock balances, decrements sale counts, and hides the header/detail/
+// optic/payment rows - the legacy SaleList "Remove" action, kept.
 async function remove(req, res, next) {
   const client = await pool.connect();
   try {
@@ -329,10 +342,12 @@ async function remove(req, res, next) {
       await client.query(`UPDATE "StockMaster" SET "SaleCount" = "SaleCount" - $1 WHERE "StockID" = $2`, [d.Qty, d.StockCode]);
     }
 
-    await client.query(`DELETE FROM "Payment" WHERE code = $1`, [sale.SaleCode]);
-    await client.query(`DELETE FROM "SaleDtl" WHERE "SaleHDRID" = $1`, [id]);
-    await client.query(`DELETE FROM "OpticSale" WHERE salehdrid = $1`, [id]);
-    await client.query(`DELETE FROM "SaleHdr" WHERE "SaleID" = $1`, [id]);
+    const user = sessionUser(req);
+    const ref = `sale:${id}`;
+    await flagRows(client, "Payment", `code = $3`, [sale.SaleCode], user, ref);
+    await flagRows(client, "SaleDtl", `"SaleHDRID" = $3`, [id], user, ref);
+    await flagRows(client, "OpticSale", `salehdrid = $3`, [id], user, ref);
+    await flagRows(client, "SaleHdr", `"SaleID" = $3`, [id], user, ref);
 
     await client.query("COMMIT");
     res.json({ ok: true });
@@ -449,4 +464,21 @@ async function update(req, res, next) {
   }
 }
 
-module.exports = { list, getById, create, update, markPaid, undoPaid, markDelivered, remove };
+// Restores a deleted sale (Deleted Records screen), inside the caller's
+// transaction: brings back its rows and takes its stock out again.
+async function restore(client, id) {
+  const saleRes = await client.query(
+    `SELECT "BranchID" FROM "SaleHdr_all" WHERE "SaleID" = $1 AND "IsDeleted" FOR UPDATE`, [id]);
+  if (saleRes.rows.length === 0) throw new RestoreError("Deleted sale not found", 404);
+  const sale = saleRes.rows[0];
+
+  await unflag(client, `sale:${id}`);
+
+  const detailRes = await client.query(`SELECT "StockCode","Qty" FROM "SaleDtl" WHERE "SaleHDRID" = $1`, [id]);
+  for (const d of detailRes.rows) {
+    await changeStockBalance(client, d.StockCode, sale.BranchID, -d.Qty);
+    await client.query(`UPDATE "StockMaster" SET "SaleCount" = "SaleCount" + $1 WHERE "StockID" = $2`, [d.Qty, d.StockCode]);
+  }
+}
+
+module.exports = { list, getById, create, update, markPaid, undoPaid, markDelivered, remove, restore };

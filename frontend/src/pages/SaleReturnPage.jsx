@@ -11,6 +11,7 @@ import { stockLabel } from "../lib/stockLabel";
 import "./StockPage.css";
 import "./UserRolePage.css";
 import "./SalePage.css";
+import { splitReturn } from "../lib/saleReturnSplit.js";
 
 export default function SaleReturnPage() {
   const [saleSearch, setSaleSearch] = useState("");
@@ -111,7 +112,7 @@ export default function SaleReturnPage() {
   const activeItems = returnItems.filter((it) => it.qty > 0);
   const returnAmount = activeItems.reduce((sum, it) => sum + it.qty * it.price, 0);
   const prevLeftover = selectedSale ? Number(selectedSale.LeftOver) || 0 : 0;
-  const returnBalance = returnAmount + prevLeftover;
+  const { debtCancelled, cashBack, stillOwes } = splitReturn(returnAmount, prevLeftover);
 
   function resetForm() {
     setSelectedSale(null);
@@ -135,7 +136,7 @@ export default function SaleReturnPage() {
         items: activeItems.map((i) => ({ stockId: i.stockId, qty: i.qty, price: i.price })),
       };
       const result = await api.createSaleReturn(body);
-      setMessage(`Return for sale ${result.saleCode} saved - Amount ${result.returnAmount.toLocaleString()}.`);
+      setMessage(`Return for sale ${result.saleCode} saved - returned ${Number(result.returnAmount).toLocaleString()}, debt cancelled ${Number(result.debtCancelled || 0).toLocaleString()}, cash back ${Number(result.returnBalance).toLocaleString()}.`);
       resetForm();
       loadHistory();
     } catch (err) {
@@ -156,7 +157,7 @@ export default function SaleReturnPage() {
   }
 
   async function handleDelete(id) {
-    if (!window.confirm("Are you sure you want to delete this sale return? This will reverse stock and cannot be undone.")) return;
+    if (!window.confirm("Are you sure you want to delete this sale return? Its stock is reversed and any debt it cancelled is owed again. It can be restored from the Deleted Records screen.")) return;
     setHistoryError("");
     try {
       await api.deleteSaleReturn(id);
@@ -249,13 +250,21 @@ export default function SaleReturnPage() {
                   <span className="summary-value">{returnAmount.toLocaleString()}</span>
                 </div>
                 <div className="summary-row">
-                  <span className="summary-label">Prev Leftover</span>
+                  <span className="summary-label">Customer owes now</span>
                   <span className="summary-value">{prevLeftover.toLocaleString()}</span>
+                </div>
+                <div className="summary-row">
+                  <span className="summary-label">Debt cancelled</span>
+                  <span className="summary-value">{debtCancelled.toLocaleString()}</span>
+                </div>
+                <div className="summary-row">
+                  <span className="summary-label">Still owes after return</span>
+                  <span className="summary-value">{stillOwes.toLocaleString()}</span>
                 </div>
                 <div className="summary-divider" />
                 <div className="summary-row total-row">
-                  <span className="summary-label">Return Balance</span>
-                  <span className="summary-value">{returnBalance.toLocaleString()}</span>
+                  <span className="summary-label">Cash back to customer</span>
+                  <span className="summary-value">{cashBack.toLocaleString()}</span>
                 </div>
               </div>
               <button className="btn-primary sale-save" onClick={save} disabled={saving}>
@@ -297,7 +306,7 @@ export default function SaleReturnPage() {
               <th>Return Date</th>
               <th>Customer</th>
               <th>Return Amount</th>
-              <th>Return Balance</th>
+              <th>Cash Back</th>
               <th>Actions</th>
             </tr>
           </thead>
@@ -313,7 +322,7 @@ export default function SaleReturnPage() {
                   <RowActionsMenu
                     actions={[
                       { label: "View", icon: <EyeIcon />, onClick: () => handleView(h.SaleReturnHDRID) },
-                      ...(can("Delete")
+                      ...(can("DeleteSaleReturn")
                         ? [{ label: "Delete", icon: <TrashIcon />, onClick: () => handleDelete(h.SaleReturnHDRID), danger: true }]
                         : []),
                     ]}

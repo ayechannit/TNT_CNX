@@ -20,6 +20,7 @@ export default function BranchPage() {
           options: [{ value: "Y", label: "Active" }, { value: "N", label: "Inactive" }],
         },
       ]}
+      deletePermission="DeleteBranch"
     />
   );
 }

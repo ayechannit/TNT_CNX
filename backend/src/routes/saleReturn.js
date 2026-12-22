@@ -7,6 +7,6 @@ const router = express.Router();
 router.get("/", list);
 router.get("/:id", getById);
 router.post("/", create);
-router.delete("/:id", requirePermission("Delete"), remove);
+router.delete("/:id", requirePermission("DeleteSaleReturn"), remove);
 
 module.exports = router;

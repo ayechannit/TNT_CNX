@@ -8,6 +8,7 @@ export default function CategoryPage() {
       title="Categories"
       columns={[{ key: "CategoryName", label: "Name" }]}
       fields={[{ key: "CategoryName", label: "Category Name" }]}
+      deletePermission="DeleteCategory"
     />
   );
 }

@@ -5,6 +5,8 @@ import SearchableSelect from "../components/SearchableSelect";
 import SearchBox from "../components/SearchBox";
 import PrintBarcodeModal from "../components/PrintBarcodeModal";
 import { PrinterIcon } from "../components/icons";
+import MessageBox from "../components/MessageBox";
+import { can } from "../lib/authStorage";
 import "./StockPage.css";
 
 const emptyForm = {
@@ -50,6 +52,34 @@ export default function StockPage() {
   // value that hasn't been saved yet and so can't be printed (it wouldn't
   // scan to anything if the user forgot to hit Edit -> Save first).
   const [selectedBarcode, setSelectedBarcode] = useState("");
+  const [box, setBox] = useState(null);
+
+  function askDelete() {
+    if (!form.StockID) return;
+    setBox({
+      title: "Delete stock item",
+      message: `Delete "${form.StockName}"?\nIt can be restored later from the Deleted Records screen.`,
+      buttons: [
+        { label: "Delete", danger: true, onClick: doDelete },
+        { label: "Cancel", onClick: () => setBox(null) },
+      ],
+    });
+  }
+
+  async function doDelete() {
+    setBox(null);
+    setSaving(true);
+    try {
+      await api.deleteStock(form.StockID);
+      setForm(emptyForm);
+      loadStock();
+    } catch (err) {
+      // e.g. "This item still has stock, so it can't be deleted: Main = 2. ..."
+      setBox({ title: "Can't delete this item", message: err.message });
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function loadStock() {
     setLoading(true);
@@ -239,6 +269,9 @@ export default function StockPage() {
           <button className="btn-secondary" onClick={startEdit} disabled={mode !== "view" || !form.StockID}>Edit</button>
           <button className="btn-primary" onClick={save} disabled={mode === "view" || saving}>{saving ? "Saving..." : "Save"}</button>
           <button className="btn-secondary" onClick={cancel} disabled={mode === "view"}>Cancel</button>
+          {can("DeleteStock") && (
+            <button className="btn-danger" onClick={askDelete} disabled={mode !== "view" || !form.StockID || saving}>Delete</button>
+          )}
         </div>
 
         {error && <div className="error">{error}</div>}
@@ -303,6 +336,7 @@ export default function StockPage() {
       </div>
 
       {printingItem && <PrintBarcodeModal item={printingItem} onClose={() => setPrintingItem(null)} />}
+      {box && <MessageBox {...box} onClose={() => setBox(null)} />}
     </div>
   );
 }

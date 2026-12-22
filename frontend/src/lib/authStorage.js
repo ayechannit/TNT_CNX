@@ -59,6 +59,7 @@ const SCREEN_PERMS = [
   "FrmReport", "FrmSaleReport", "FrmPurchaseReport", "FrmStockAdjustReport",
   "FrmExpense", "FrmExpenseType",
   "FrmCategory", "FrmSupplier", "FrmCustomer", "FrmBranch",
+  "FrmDeletedRecords",
 ];
 
 // A superuser can do everything: the "admin" account (by username), and any

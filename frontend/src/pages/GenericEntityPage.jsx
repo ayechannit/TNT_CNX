@@ -4,6 +4,9 @@ import PaginationBar from "../components/PaginationBar";
 import SearchableSelect from "../components/SearchableSelect";
 import SearchBox from "../components/SearchBox";
 import PasswordInput from "../components/PasswordInput";
+import MessageBox from "../components/MessageBox";
+import DuplicateWarning from "../components/DuplicateWarning";
+import { can } from "../lib/authStorage";
 import "./StockPage.css";
 
 /**
@@ -18,8 +21,13 @@ import "./StockPage.css";
  *   columns: [{ key, label }] shown in the list table
  *   fields: [{ key, label, type }] shown in the form (type: text | number | select)
  *     select fields need `options: [{value,label}]` or `optionsKey` to look up from state
+ *   deletePermission: UserRole formname that shows the Delete button (soft delete;
+ *     restorable from the Deleted Records screen)
+ *   createPermission: UserRole formname needed for the New button (omit = screen access is enough)
+ *   duplicateCheck: { find(form, editingId) -> Promise<matches[]>, describe(match) -> string, title }
+ *     - optional "possible duplicate" warning before saving (Save anyway / Cancel)
  */
-export default function GenericEntityPage({ entityPath, idField, title, columns, fields }) {
+export default function GenericEntityPage({ entityPath, idField, title, columns, fields, deletePermission, createPermission, duplicateCheck }) {
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -31,6 +39,10 @@ export default function GenericEntityPage({ entityPath, idField, title, columns,
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [box, setBox] = useState(null);
+  const [duplicates, setDuplicates] = useState(null);
+  const canCreate = !createPermission || can(createPermission);
+  const canDelete = Boolean(deletePermission) && can(deletePermission);
 
   async function load() {
     setLoading(true);
@@ -88,6 +100,21 @@ export default function GenericEntityPage({ entityPath, idField, title, columns,
 
   async function save() {
     setError("");
+    if (duplicateCheck) {
+      try {
+        const matches = await duplicateCheck.find(form, mode === "edit" ? form[idField] : undefined);
+        if (matches.length) { setDuplicates(matches); return; }
+      } catch (err) {
+        setError(err.message);
+        return;
+      }
+    }
+    await doSave();
+  }
+
+  async function doSave() {
+    setDuplicates(null);
+    setError("");
     setSaving(true);
     try {
       if (mode === "add") {
@@ -100,6 +127,33 @@ export default function GenericEntityPage({ entityPath, idField, title, columns,
       load();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function askDelete() {
+    if (form[idField] === undefined) return;
+    const name = form[columns[0].key] ?? "";
+    setBox({
+      title: "Delete",
+      message: `Delete "${name}"?\nIt can be restored later from the Deleted Records screen.`,
+      buttons: [
+        { label: "Delete", danger: true, onClick: doDelete },
+        { label: "Cancel", onClick: () => setBox(null) },
+      ],
+    });
+  }
+
+  async function doDelete() {
+    setBox(null);
+    setSaving(true);
+    try {
+      await api.deleteEntity(entityPath, form[idField]);
+      setForm({});
+      load();
+    } catch (err) {
+      setBox({ title: "Can't delete", message: err.message });
     } finally {
       setSaving(false);
     }
@@ -146,10 +200,13 @@ export default function GenericEntityPage({ entityPath, idField, title, columns,
 
       <div className="stock-form">
         <div className="button-row">
-          <button className="btn-secondary" onClick={startNew} disabled={mode !== "view"}>New</button>
+          {canCreate && <button className="btn-secondary" onClick={startNew} disabled={mode !== "view"}>New</button>}
           <button className="btn-secondary" onClick={startEdit} disabled={mode !== "view" || form[idField] === undefined}>Edit</button>
           <button className="btn-primary" onClick={save} disabled={mode === "view" || saving}>{saving ? "Saving..." : "Save"}</button>
           <button className="btn-secondary" onClick={cancel} disabled={mode === "view"}>Cancel</button>
+          {canDelete && (
+            <button className="btn-danger" onClick={askDelete} disabled={mode !== "view" || form[idField] === undefined || saving}>Delete</button>
+          )}
         </div>
 
         {error && <div className="error">{error}</div>}
@@ -181,6 +238,17 @@ export default function GenericEntityPage({ entityPath, idField, title, columns,
           </React.Fragment>
         ))}
       </div>
+      {box && <MessageBox {...box} onClose={() => setBox(null)} />}
+      {duplicates && (
+        <DuplicateWarning
+          title={duplicateCheck.title}
+          intro="These look like the same record:"
+          matches={duplicates}
+          describe={duplicateCheck.describe}
+          onSaveAnyway={doSave}
+          onCancel={() => setDuplicates(null)}
+        />
+      )}
     </div>
   );
 }

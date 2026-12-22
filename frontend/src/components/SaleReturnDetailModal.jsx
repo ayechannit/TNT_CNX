@@ -33,9 +33,10 @@ export default function SaleReturnDetailModal({ returnData, onClose }) {
 
         <div className="modal-totals">
           <div><span>Prev Amount</span><span>{Number(returnData.PrevAmount).toLocaleString()}</span></div>
-          <div><span>Prev Leftover</span><span>{Number(returnData.PrevLeftover).toLocaleString()}</span></div>
+          <div><span>Customer owed</span><span>{Number(returnData.PrevLeftover).toLocaleString()}</span></div>
           <div><span>Return Amount</span><span>{Number(returnData.ReturnAmount).toLocaleString()}</span></div>
-          <div className="modal-grand"><span>Return Balance</span><span>{Number(returnData.ReturnBalance).toLocaleString()}</span></div>
+          <div><span>Debt cancelled</span><span>{Math.max(Number(returnData.ReturnAmount) - Number(returnData.ReturnBalance), 0).toLocaleString()}</span></div>
+          <div className="modal-grand"><span>Cash back</span><span>{Number(returnData.ReturnBalance).toLocaleString()}</span></div>
         </div>
 
         {returnData.Note && (

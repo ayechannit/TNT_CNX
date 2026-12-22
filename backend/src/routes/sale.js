@@ -11,6 +11,6 @@ router.put("/:id", requirePermission("EditSale"), update);
 router.post("/:id/mark-paid", markPaid);
 router.post("/:id/undo-paid", undoPaid);
 router.post("/:id/mark-delivered", markDelivered);
-router.delete("/:id", requirePermission("Delete"), remove);
+router.delete("/:id", requirePermission("DeleteSale"), remove);
 
 module.exports = router;

@@ -1,5 +1,6 @@
 const pool = require("../db/pool");
-const { localNow } = require("../lib/localTime");
+const { localNow, SQL_NOW } = require("../lib/localTime");
+const { sessionUser, RestoreError } = require("../lib/softDelete");
 const { parsePagination } = require("../lib/pagination");
 
 async function list(req, res, next) {
@@ -106,11 +107,15 @@ async function update(req, res, next) {
   }
 }
 
+// Soft delete, restorable from Deleted Records. status is kept in step with
+// the flag for anything that still checks status <> 'delete'.
 async function remove(req, res, next) {
   try {
     const { rowCount } = await pool.query(
-      `UPDATE "Expense" SET status = 'delete' WHERE expenseid = $1`,
-      [req.params.id]
+      `UPDATE "Expense_all" SET status = 'delete', "IsDeleted" = true, "DeletedBy" = $2, "DeletedDate" = ${SQL_NOW},
+              "DeletedRef" = 'expense:' || expenseid
+        WHERE expenseid = $1 AND NOT "IsDeleted"`,
+      [req.params.id, sessionUser(req)]
     );
     if (rowCount === 0) return res.status(404).json({ error: "Not found" });
     res.json({ ok: true });
@@ -119,4 +124,14 @@ async function remove(req, res, next) {
   }
 }
 
-module.exports = { list, create, update, remove };
+// Restores a deleted expense inside the caller's transaction.
+async function restore(client, id) {
+  const { rowCount } = await client.query(
+    `UPDATE "Expense_all" SET status = 'active', "IsDeleted" = false, "DeletedBy" = NULL, "DeletedDate" = NULL, "DeletedRef" = NULL
+      WHERE expenseid = $1 AND "IsDeleted"`,
+    [id]
+  );
+  if (rowCount === 0) throw new RestoreError("Deleted expense not found", 404);
+}
+
+module.exports = { list, create, update, remove, restore };

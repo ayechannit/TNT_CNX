@@ -15,6 +15,7 @@ import ExpenseTypePage from "./pages/ExpenseTypePage";
 import ExpensePage from "./pages/ExpensePage";
 import UserPage from "./pages/UserPage";
 import UserRolePage from "./pages/UserRolePage";
+import DeletedRecordsPage from "./pages/DeletedRecordsPage";
 import LoginPage from "./pages/LoginPage";
 import GlobalLoadingBar from "./components/GlobalLoadingBar";
 import { getToken, getStoredUser, setAuth as persistAuth, clearAuth, getPermissions, setPermissions, isSuperuser } from "./lib/authStorage";
@@ -66,6 +67,7 @@ const CATEGORIES = [
     tabs: [
       { key: "branch", label: "Branch", component: BranchPage, perm: ["FrmBranch"] },
       { key: "expenseType", label: "Expense Type", component: ExpenseTypePage, perm: ["FrmExpenseType"] },
+      { key: "deletedRecords", label: "Deleted Records", component: DeletedRecordsPage, perm: ["FrmDeletedRecords"] },
     ],
   },
   {

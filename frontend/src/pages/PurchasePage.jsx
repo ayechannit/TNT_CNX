@@ -103,7 +103,7 @@ export default function PurchasePage() {
   }
 
   async function handleDeletePurchase(purchaseId) {
-    if (!window.confirm("Are you sure you want to delete this voucher? This will reverse stock and cannot be undone.")) return;
+    if (!window.confirm("Are you sure you want to delete this voucher? Its stock is reversed. It can be restored from the Deleted Records screen.")) return;
     setHistoryError("");
     try {
       await api.deletePurchase(purchaseId);
@@ -418,7 +418,7 @@ export default function PurchasePage() {
                       ...(historyView === "unpaid"
                         ? [{ label: "Mark Paid", icon: <CheckCircleIcon />, onClick: () => handleMarkPaid(h.PurchaseID) }]
                         : []),
-                      ...(can("Delete")
+                      ...(can("DeletePurchase")
                         ? [{ label: "Delete", icon: <TrashIcon />, onClick: () => handleDeletePurchase(h.PurchaseID), danger: true }]
                         : []),
                     ]}

@@ -30,7 +30,7 @@ async function login(req, res, next) {
 
     const { rows } = await pool.query(
       `SELECT "UserID", "RealName", "UserName", "Password", "Active"
-       FROM "UserMaster" WHERE "UserName" = $1`,
+       FROM "UserMaster" WHERE "UserName" = $1 AND NOT "IsDeleted"`,
       [username]
     );
     const user = rows[0];

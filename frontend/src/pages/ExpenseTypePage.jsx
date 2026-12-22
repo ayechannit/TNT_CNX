@@ -17,6 +17,7 @@ export default function ExpenseTypePage() {
           options: [{ value: "active", label: "Active" }, { value: "inactive", label: "Inactive" }],
         },
       ]}
+      deletePermission="DeleteExpenseType"
     />
   );
 }

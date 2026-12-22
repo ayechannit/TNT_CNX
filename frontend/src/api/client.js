@@ -70,6 +70,15 @@ export const api = {
   getStockTotalBalance: (id) => request(`/stock/${id}/balance`),
   createStock: (body) => request("/stock", { method: "POST", body: JSON.stringify(body) }),
   updateStock: (id, body) => request(`/stock/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  deleteStock: (id) => request(`/stock/${id}`, { method: "DELETE" }),
+
+  // Soft delete (migration 006): list deleted records of one type, restore one.
+  listDeletedRecords: (params) => request(`/deleted-records${toQuery(params)}`),
+  restoreDeletedRecord: (type, id) => request(`/deleted-records/${type}/${id}/restore`, { method: "POST", body: JSON.stringify({}) }),
+
+  // "Possible duplicate" checks before saving (migration 007).
+  findCustomerDuplicates: (params) => request(`/customers/duplicates${toQuery(params)}`),
+  findSupplierDuplicates: (params) => request(`/suppliers/duplicates${toQuery(params)}`),
 
   // Generic entity CRUD (Category, Supplier, Branch, ExpenseType, User) - Customer has its own page
   listEntity: (path, params) => request(`/${path}${toQuery(params)}`),

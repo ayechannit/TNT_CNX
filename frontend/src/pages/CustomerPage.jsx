@@ -3,6 +3,9 @@ import { api } from "../api/client";
 import PaginationBar from "../components/PaginationBar";
 import SearchBox from "../components/SearchBox";
 import PhoneCallLink from "../components/PhoneCallLink";
+import MessageBox from "../components/MessageBox";
+import DuplicateWarning from "../components/DuplicateWarning";
+import { can } from "../lib/authStorage";
 import "./StockPage.css";
 
 const emptyForm = {
@@ -33,6 +36,8 @@ export default function CustomerPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [box, setBox] = useState(null);
+  const [duplicates, setDuplicates] = useState(null);
 
   async function load() {
     setLoading(true);
@@ -99,7 +104,26 @@ export default function CustomerPage() {
     }));
   }
 
+  // Warn (don't block) when another customer already has this phone number.
   async function save() {
+    setError("");
+    if (form.PhoneNo) {
+      try {
+        const { matches } = await api.findCustomerDuplicates({
+          phone: form.PhoneNo,
+          excludeId: mode === "edit" ? form.PatientID : undefined,
+        });
+        if (matches.length) { setDuplicates(matches); return; }
+      } catch (err) {
+        setError(err.message);
+        return;
+      }
+    }
+    await doSave();
+  }
+
+  async function doSave() {
+    setDuplicates(null);
     setError("");
     setSaving(true);
     try {
@@ -119,6 +143,32 @@ export default function CustomerPage() {
       load();
     } catch (err) {
       setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function askDelete() {
+    if (!form.PatientID) return;
+    setBox({
+      title: "Delete customer",
+      message: `Delete "${form.PatientName}"?\nTheir old sales stay as they are. The customer can be restored from the Deleted Records screen.`,
+      buttons: [
+        { label: "Delete", danger: true, onClick: doDelete },
+        { label: "Cancel", onClick: () => setBox(null) },
+      ],
+    });
+  }
+
+  async function doDelete() {
+    setBox(null);
+    setSaving(true);
+    try {
+      await api.deleteEntity("customers", form.PatientID);
+      setForm(emptyForm);
+      load();
+    } catch (err) {
+      setBox({ title: "Can't delete", message: err.message });
     } finally {
       setSaving(false);
     }
@@ -173,10 +223,13 @@ export default function CustomerPage() {
 
       <div className="stock-form">
         <div className="button-row">
-          <button className="btn-secondary" onClick={startNew} disabled={mode !== "view"}>New</button>
+          {can("CreateCustomer") && <button className="btn-secondary" onClick={startNew} disabled={mode !== "view"}>New</button>}
           <button className="btn-secondary" onClick={startEdit} disabled={mode !== "view" || !form.PatientID}>Edit</button>
           <button className="btn-primary" onClick={save} disabled={mode === "view" || saving}>{saving ? "Saving..." : "Save"}</button>
           <button className="btn-secondary" onClick={cancel} disabled={mode === "view"}>Cancel</button>
+          {can("DeleteCustomer") && (
+            <button className="btn-danger" onClick={askDelete} disabled={mode !== "view" || !form.PatientID || saving}>Delete</button>
+          )}
         </div>
 
         {error && <div className="error">{error}</div>}
@@ -203,6 +256,17 @@ export default function CustomerPage() {
           {form.isMember && <span className="member-id-badge">{form.memberID}</span>}
         </div>
       </div>
+      {box && <MessageBox {...box} onClose={() => setBox(null)} />}
+      {duplicates && (
+        <DuplicateWarning
+          title="Possible duplicate customer"
+          intro={`These customers already have the phone number ${form.PhoneNo}:`}
+          matches={duplicates}
+          describe={(m) => [m.PatientName, m.PhoneNo, m.memberID && `Member ${m.memberID}`].filter(Boolean).join(" · ")}
+          onSaveAnyway={doSave}
+          onCancel={() => setDuplicates(null)}
+        />
+      )}
     </div>
   );
 }

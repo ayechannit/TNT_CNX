@@ -1,6 +1,7 @@
 const pool = require("../db/pool");
 const { SQL_NOW } = require("../lib/localTime");
 const { parsePagination } = require("../lib/pagination");
+const { sessionUser, RestoreError } = require("../lib/softDelete");
 
 async function search(req, res, next) {
   try {
@@ -8,7 +9,9 @@ async function search(req, res, next) {
     const q = (req.query.q || "").trim();
     const { categoryId, status, stockType } = req.query;
 
-    const where = ["1=1"];
+    // Deleted items (migration 006) never show in lists, search or the
+    // Sale/Purchase item finders; they live on the Deleted Records screen.
+    const where = [`NOT s."IsDeleted"`];
     const params = [];
 
     if (q) {
@@ -62,7 +65,7 @@ async function getByBarcode(req, res, next) {
       `SELECT "StockID", "StockCode", "StockName", "CategoryID", "StockType",
               "Reorderlevel", "sellprice", "status", "Barcode"
        FROM "StockMaster"
-       WHERE "Barcode" = $1 AND status <> 'delete'`,
+       WHERE "Barcode" = $1 AND status <> 'delete' AND NOT "IsDeleted"`,
       [barcode]
     );
     if (rows.length === 0) {
@@ -208,4 +211,55 @@ async function update(req, res, next) {
   }
 }
 
-module.exports = { search, getByBarcode, getById, getBalance, create, update };
+// Soft delete. An item can only be deleted when every branch holds 0 of it
+// (negative counts block too: they still need sorting out).
+async function remove(req, res, next) {
+  const client = await pool.connect();
+  try {
+    const { id } = req.params;
+    await client.query("BEGIN");
+    const found = await client.query(`SELECT 1 FROM "StockMaster" WHERE "StockID" = $1 AND NOT "IsDeleted" FOR UPDATE`, [id]);
+    if (found.rows.length === 0) { await client.query("ROLLBACK"); return res.status(404).json({ error: "Stock item not found" }); }
+
+    const { rows: balances } = await client.query(
+      `SELECT COALESCE(b.branchname, 'Branch ' || sb."BranchID") AS branch, sb."Qty"::float8 AS qty
+         FROM "StockBalance" sb LEFT JOIN "Branch" b ON b.id = sb."BranchID"
+        WHERE sb."StockID" = $1 AND sb."Qty" <> 0
+        ORDER BY 1`,
+      [id]
+    );
+    if (balances.length) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({
+        error: `This item still has stock, so it can't be deleted: ${balances.map((b) => `${b.branch} = ${b.qty}`).join(", ")}. Bring every branch to 0 first.`,
+        balances,
+      });
+    }
+
+    await client.query(
+      `UPDATE "StockMaster" SET "IsDeleted" = true, "DeletedBy" = $2, "DeletedDate" = ${SQL_NOW}, status = 'delete'
+        WHERE "StockID" = $1`,
+      [id, sessionUser(req)]
+    );
+    await client.query("COMMIT");
+    res.json({ ok: true });
+  } catch (err) {
+    await client.query("ROLLBACK");
+    next(err);
+  } finally {
+    client.release();
+  }
+}
+
+// Restores a deleted item inside the caller's transaction.
+async function restore(client, id) {
+  const { rowCount } = await client.query(
+    `UPDATE "StockMaster" SET "IsDeleted" = false, "DeletedBy" = NULL, "DeletedDate" = NULL,
+            status = CASE WHEN status = 'delete' THEN 'active' ELSE status END
+      WHERE "StockID" = $1 AND "IsDeleted"`,
+    [id]
+  );
+  if (rowCount === 0) throw new RestoreError("Deleted stock item not found", 404);
+}
+
+module.exports = { search, getByBarcode, getById, getBalance, create, update, remove, restore };

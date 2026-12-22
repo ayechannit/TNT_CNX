@@ -7,4 +7,6 @@ module.exports = createCrudRouter({
   searchColumns: ["branchname", "branchno"],
   filterColumns: ["status"],
   defaultSort: "branchname",
+  softDelete: true,
+  deletePermission: "DeleteBranch",
 });

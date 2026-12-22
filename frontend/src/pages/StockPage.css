@@ -429,3 +429,21 @@ tbody tr.selected {
   font-size: 13px;
   margin-bottom: 12px;
 }
+
+/* Delete buttons (soft delete - restorable from Deleted Records) */
+.btn-danger {
+  background: white;
+  color: #c0392b;
+  border: 1px solid #e3b3ad;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #fdf0ee;
+  border-color: #c0392b;
+}
+
+.btn-danger:disabled {
+  color: #d8c4c1;
+  border-color: #eee2e0;
+  cursor: default;
+}

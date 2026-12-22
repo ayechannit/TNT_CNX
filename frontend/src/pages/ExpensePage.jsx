@@ -85,7 +85,7 @@ export default function ExpensePage() {
   }
 
   async function handleDelete(id) {
-    if (!window.confirm("Are you sure you want to delete this expense?")) return;
+    if (!window.confirm("Are you sure you want to delete this expense? It can be restored from the Deleted Records screen.")) return;
     setHistoryError("");
     try {
       await api.deleteExpense(id);
@@ -227,7 +227,7 @@ export default function ExpensePage() {
                   <RowActionsMenu
                     actions={[
                       { label: "Edit", icon: <EditIcon />, onClick: () => editRow(h) },
-                      ...(can("Delete")
+                      ...(can("DeleteExpense")
                         ? [{ label: "Delete", icon: <TrashIcon />, onClick: () => handleDelete(h.expenseid), danger: true }]
                         : []),
                     ]}

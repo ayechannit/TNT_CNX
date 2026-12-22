@@ -1,6 +1,7 @@
 const pool = require("../db/pool");
 const { SQL_NOW, localToday } = require("../lib/localTime");
 const { changeStockBalance, itemErrors } = require("../lib/stockBalance");
+const { sessionUser, flagRows, unflag, RestoreError } = require("../lib/softDelete");
 const { parsePagination } = require("../lib/pagination");
 
 // Replicates Gen_NewTransferId: BranchNo + "_T" + YYYYMMDD + 4-digit sequence.
@@ -215,8 +216,9 @@ async function receive(req, res, next) {
   }
 }
 
-// Deletes an Open transfer: restores the source branch's StockBalance and
-// removes header/detail/payment rows. Matches legacy TransferList "Remove".
+// Deletes an Open transfer (soft delete, restorable from Deleted Records):
+// restores the source branch's StockBalance and hides the header/detail/
+// payment rows. The legacy TransferList "Remove" action, kept.
 async function remove(req, res, next) {
   const client = await pool.connect();
   try {
@@ -238,9 +240,11 @@ async function remove(req, res, next) {
       await changeStockBalance(client, d.FK_StockCode, hdr.FromBranchID, d.Qty);
     }
 
-    await client.query(`DELETE FROM "Payment" WHERE code = $1`, [hdr.TransferCode]);
-    await client.query(`DELETE FROM "TransferDtl" WHERE "TransferHdrID" = $1`, [id]);
-    await client.query(`DELETE FROM "TransferHdr" WHERE "TransferID" = $1`, [id]);
+    const user = sessionUser(req);
+    const ref = `transfer:${id}`;
+    await flagRows(client, "Payment", `code = $3`, [hdr.TransferCode], user, ref);
+    await flagRows(client, "TransferDtl", `"TransferHdrID" = $3`, [id], user, ref);
+    await flagRows(client, "TransferHdr", `"TransferID" = $3`, [id], user, ref);
 
     await client.query("COMMIT");
     res.json({ ok: true });
@@ -252,4 +256,20 @@ async function remove(req, res, next) {
   }
 }
 
-module.exports = { list, getById, create, receive, remove };
+// Restores a deleted (Open) transfer inside the caller's transaction:
+// brings back its rows and takes its stock out of the source branch again.
+async function restore(client, id) {
+  const res = await client.query(
+    `SELECT "FromBranchID" FROM "TransferHdr_all" WHERE "TransferID" = $1 AND "IsDeleted" FOR UPDATE`, [id]);
+  if (res.rows.length === 0) throw new RestoreError("Deleted transfer not found", 404);
+  const hdr = res.rows[0];
+
+  await unflag(client, `transfer:${id}`);
+
+  const detailRes = await client.query(`SELECT "FK_StockCode","Qty" FROM "TransferDtl" WHERE "TransferHdrID" = $1`, [id]);
+  for (const d of detailRes.rows) {
+    await changeStockBalance(client, d.FK_StockCode, hdr.FromBranchID, -d.Qty);
+  }
+}
+
+module.exports = { list, getById, create, receive, remove, restore };
