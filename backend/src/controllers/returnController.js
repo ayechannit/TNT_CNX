@@ -126,7 +126,7 @@ async function create(req, res, next) {
     await client.query("BEGIN");
 
     const date = body.date || localToday();
-    const user = body.user || "web";
+    const user = sessionUser(req);
     const isDamage = body.type === "DAMAGE";
     const supplierId = isDamage ? 2 : body.supplierId;
     const totalAmount = body.items.reduce((sum, it) => sum + Number(it.qty) * Number(it.price), 0);

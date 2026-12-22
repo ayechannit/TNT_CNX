@@ -156,7 +156,7 @@ async function create(req, res, next) {
         body.sellprice,
         body.status || "active",
         body.Barcode ? body.Barcode.trim() : null,
-        body.user || "web",
+        sessionUser(req),
       ]
     );
     res.status(201).json({ StockID: rows[0].StockID });
@@ -197,7 +197,7 @@ async function update(req, res, next) {
         body.sellprice,
         body.status || "active",
         body.Barcode ? body.Barcode.trim() : null,
-        body.user || "web",
+        sessionUser(req),
         id,
       ]
     );

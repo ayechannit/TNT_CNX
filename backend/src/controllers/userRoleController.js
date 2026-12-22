@@ -1,5 +1,6 @@
 const pool = require("../db/pool");
 const { SQL_NOW } = require("../lib/localTime");
+const { sessionUser } = require("../lib/softDelete");
 
 async function getRoles(req, res, next) {
   try {
@@ -18,7 +19,7 @@ async function setRoles(req, res, next) {
   try {
     const { userId } = req.params;
     const formnames = Array.isArray(req.body.formnames) ? req.body.formnames : [];
-    const user = req.body.user || "web";
+    const user = sessionUser(req);
 
     await client.query("BEGIN");
     await client.query(`DELETE FROM "UserRole" WHERE userid = $1`, [userId]);

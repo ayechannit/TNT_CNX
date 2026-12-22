@@ -129,7 +129,7 @@ async function create(req, res, next) {
     await client.query("BEGIN");
 
     const transferDate = body.transferDate || localToday();
-    const user = body.user || "web";
+    const user = sessionUser(req);
     const totalAmount = body.items.reduce((sum, it) => sum + Number(it.qty) * Number(it.price), 0);
 
     const transferCode = await generateTransferCode(client, body.fromBranchId, transferDate);
@@ -177,7 +177,7 @@ async function receive(req, res, next) {
   const client = await pool.connect();
   try {
     const { id } = req.params;
-    const user = req.body.user || "web";
+    const user = sessionUser(req);
     await client.query("BEGIN");
 
     // FOR UPDATE: two clicks on Receive must not both see "Open" and credit

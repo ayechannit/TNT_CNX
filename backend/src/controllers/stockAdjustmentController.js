@@ -1,5 +1,6 @@
 const pool = require("../db/pool");
 const { SQL_NOW } = require("../lib/localTime");
+const { sessionUser } = require("../lib/softDelete");
 const { parsePagination } = require("../lib/pagination");
 const { lockStockBalance } = require("../lib/stockBalance");
 
@@ -63,7 +64,8 @@ async function getBalance(req, res, next) {
 }
 
 async function create(req, res, next) {
-  const { stockId, branchId, newQty, user } = req.body;
+  const { stockId, branchId, newQty } = req.body;
+  const user = sessionUser(req);
   if (!stockId || !branchId) return res.status(400).json({ errors: ["Stock item and branch are required"] });
   if (newQty === undefined || newQty === null || newQty === "") {
     return res.status(400).json({ errors: ["New Stock Level can not be blank"] });
@@ -91,7 +93,7 @@ async function create(req, res, next) {
         ("AdjustmentDate","StockID","CurrentQty","AdjustedQty","CreateUser","CreateDate","UpdateUser","UpdateDate","BranchID")
        VALUES (${SQL_NOW},$1,$2,$3,$4,${SQL_NOW},$4,${SQL_NOW},$5)
        RETURNING "AdjustmentID"`,
-      [stockId, currentQty, adjustedQty, user || "web", branchId]
+      [stockId, currentQty, adjustedQty, user, branchId]
     );
 
     if (balRes.rows.length > 0) {

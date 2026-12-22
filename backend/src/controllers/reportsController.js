@@ -2,6 +2,8 @@ const pool = require("../db/pool");
 const { SQL_NOW } = require("../lib/localTime");
 const { heldPerms, isSuperuser } = require("../middleware/requireScreen");
 const { HISTORY_SQL } = require("../lib/prescription");
+const { ROW_LIMIT, need, opt, SALE_LINES } = require("../lib/reportSql");
+const { MORE_REPORTS } = require("./moreReports");
 
 // Reporting layer ported from the ~45 legacy R_* stored procedures.
 //
@@ -27,41 +29,6 @@ const { HISTORY_SQL } = require("../lib/prescription");
 //    R_PurchaseStock, just pre-filtered to one category) - added an optional
 //    categoryId filter instead of a separate report.
 
-const ROW_LIMIT = 5000;
-
-function need(query, name) {
-  const v = query[name];
-  if (v === undefined || v === null || v === "") throw Object.assign(new Error(`${name} is required`), { status: 400 });
-  return v;
-}
-function opt(query, name, fallback = null) {
-  const v = query[name];
-  return v === undefined || v === "" ? fallback : v;
-}
-
-// Every sale line from $1 to $2 (optional branch $3) with its share of the
-// invoice discount (MDY 0032's mdy_sale_lines). A promotion stores each
-// line's discount: those are used as they are. Any other invoice discount
-// (manual / member) is shared by line amount, rounded to whole baht, the
-// rounding left on the biggest line so the lines add up to the invoice
-// discount exactly. Use as a CTE: WITH l AS (${SALE_LINES}) ...
-const SALE_LINES = `
-  WITH x AS (
-    SELECT h."SaleID", d."SaleDtlID", h."SaleDate"::date AS sale_date, h."SaleCode" AS sale_code, h."BranchID",
-           h."PatientID", h."SalesPersonID", d."StockCode"::int AS stock_id,
-           d."Qty" AS qty, COALESCE(d."Price", 0) AS price, d."Amount" AS amount,
-           COALESCE(h."Discount", 0) AS hd, COALESCE(d."Discount", 0) AS ld,
-           sum(d."Amount") OVER w AS tot, sum(COALESCE(d."Discount", 0)) OVER w AS ldsum,
-           row_number() OVER (PARTITION BY h."SaleID" ORDER BY d."Amount" DESC, d."SaleDtlID") AS rn
-      FROM "SaleHdr" h JOIN "SaleDtl" d ON d."SaleHDRID" = h."SaleID"
-     WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
-    WINDOW w AS (PARTITION BY h."SaleID")
-  ), s AS (
-    SELECT x.*, CASE WHEN ldsum = hd THEN ld WHEN tot = 0 THEN 0 ELSE round(hd * amount / tot) END AS share FROM x
-  )
-  SELECT s.*, CASE WHEN rn = 1 THEN hd - (sum(share) OVER (PARTITION BY "SaleID") - share) ELSE share END AS discount
-    FROM s`;
-
 // Each report: { label, category, params: [{name,label,type,required}], build(query) => {text, values} }
 const REPORTS = {
   // ---------- Sales ----------
@@ -81,21 +48,27 @@ const REPORTS = {
         { field: "NetAmount", header: "Net Amount", type: "number" },
         { field: "Receive", header: "Receive", type: "number" },
         { field: "Balance", header: "Balance", type: "number" },
+        { field: "SalesPerson", header: "Sales Person" },
         { field: "Remark", header: "Remark" },
       ],
       totals: ["TotalAmount", "Discount", "NetAmount", "Receive", "Balance"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
+      // MDY 0032: + sales person; Total is Net + Discount - Tax (it added the
+      // tax before); the member ID is the one used on the invoice.
       return {
         text: `SELECT h."SaleDate", h."SaleCode", p."PatientName" AS "CustomerName",
-                (COALESCE(p."Age",'') || '/' || COALESCE(p."PhoneNo",'')) AS "CustomerInfo", p."memberID",
-                (h."TotalAmount" + h."Discount" + h."Tax") AS "TotalAmount", h."Discount",
-                h."TotalAmount" AS "NetAmount", h."Paid" AS "Receive", h."LeftOver" AS "Balance", h."Note" AS "Remark"
+                (COALESCE(p."Age",'') || '/' || COALESCE(p."PhoneNo",'')) AS "CustomerInfo",
+                COALESCE(NULLIF((SELECT max(o.memberid) FROM "OpticSale" o WHERE o.salehdrid = h."SaleID"), ''), p."memberID") AS "memberID",
+                (h."TotalAmount" + h."Discount" - COALESCE(h."Tax", 0)) AS "TotalAmount", h."Discount",
+                h."TotalAmount" AS "NetAmount", h."Paid" AS "Receive", h."LeftOver" AS "Balance",
+                sp."Name" AS "SalesPerson", h."Note" AS "Remark"
          FROM "SaleHdr" h JOIN "PatientMaster" p ON h."PatientID" = p."PatientID"
-         WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3
-         ORDER BY h."SaleDate" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId")],
+         LEFT JOIN "SalesPerson" sp ON sp."SalesPersonID" = h."SalesPersonID"
+         WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
+         ORDER BY h."SaleDate", h."SaleCode" LIMIT ${ROW_LIMIT}`,
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
       };
     },
   },
@@ -114,23 +87,30 @@ const REPORTS = {
         { field: "StockName", header: "Stock Name" },
         { field: "Qty", header: "Qty", type: "int" },
         { field: "Price", header: "Price", type: "number" },
-        { field: "Amount", header: "Amount", type: "number" },
+        { field: "Amount", header: "Total Amount", type: "number" },
+        { field: "Discount", header: "Discount", type: "number" },
+        { field: "NetAmount", header: "Net Amount", type: "number" },
+        { field: "SalesPerson", header: "Sales Person" },
         { field: "Remark", header: "Remark" },
       ],
-      totals: ["Amount"],
+      totals: ["Qty", "Amount", "Discount", "NetAmount"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
+      // MDY 0032: each line's share of the invoice discount, its Net and the
+      // sales person, so the lines add up to the invoices.
       return {
-        text: `SELECT h."SaleDate", h."SaleCode", p."PatientName" AS "CustomerName",
-                (COALESCE(p."Age",'') || '/' || COALESCE(p."PhoneNo",'')) AS "CustomerInfo", p."memberID",
-                s."StockCode", s."StockName", d."Qty", d."Price", d."Amount", h."Note" AS "Remark"
-         FROM "SaleHdr" h JOIN "SaleDtl" d ON h."SaleID" = d."SaleHDRID"
-         JOIN "PatientMaster" p ON h."PatientID" = p."PatientID"
-         JOIN "StockMaster" s ON d."StockCode"::int = s."StockID"
-         WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3
-         ORDER BY h."SaleDate" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId")],
+        text: `SELECT l.sale_date AS "SaleDate", l.sale_code AS "SaleCode", p."PatientName" AS "CustomerName",
+                (COALESCE(p."Age",'') || '/' || COALESCE(p."PhoneNo",'')) AS "CustomerInfo",
+                COALESCE(NULLIF((SELECT max(o.memberid) FROM "OpticSale" o WHERE o.salehdrid = l.sale_id), ''), p."memberID") AS "memberID",
+                s."StockCode", s."StockName", l.qty AS "Qty", l.price AS "Price", l.amount AS "Amount",
+                l.discount AS "Discount", l.net AS "NetAmount", sp."Name" AS "SalesPerson", l.note AS "Remark"
+         FROM (${SALE_LINES}) l
+         JOIN "PatientMaster" p ON l.patient_id = p."PatientID"
+         JOIN "StockMaster" s ON l.stock_id = s."StockID"
+         LEFT JOIN "SalesPerson" sp ON sp."SalesPersonID" = l.sales_person_id
+         ORDER BY l.sale_date, l.sale_code, l.dtl_id LIMIT ${ROW_LIMIT}`,
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
       };
     },
   },
@@ -148,7 +128,7 @@ const REPORTS = {
       ],
       totals: ["Amount"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }, { name: "cashierUserId", type: "text", required: false }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }, { name: "cashierUserId", type: "text", required: false }],
     build(q) {
       const cashier = opt(q, "cashierUserId", "");
       return {
@@ -161,17 +141,17 @@ const REPORTS = {
          -- the user NAME for sales made in this web app; match either. A
          -- bare ::int cast crashed the report on any web sale.
          LEFT JOIN "UserMaster" u ON u."UserID"::text = h."CreateUser" OR u."UserName" = h."CreateUser"
-         WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3
+         WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
            AND ($4 = '' OR h."CreateUser" = $4
                 OR h."CreateUser" = (SELECT "UserName" FROM "UserMaster" WHERE "UserID"::text = $4))
          GROUP BY s."StockCode", s."StockName", d."Price", c."CategoryName", u."RealName"
          ORDER BY s."StockName" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId"), cashier],
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId"), cashier],
       };
     },
   },
   monthly_sale_by_item: {
-    label: "Monthly Sale By Item (Current Month)",
+    label: "Sale By Item (From - To Date)",
     category: "Sales",
     print: {
       orientation: "portrait",
@@ -180,22 +160,26 @@ const REPORTS = {
         { field: "CategoryName", header: "Category" },
         { field: "Qty", header: "Qty", type: "int" },
         { field: "Price", header: "Each", type: "number" },
-        { field: "_lineTotal", header: "Total", type: "number", compute: "qtyPrice" },
+        { field: "Amount", header: "Total Amount", type: "number" },
+        { field: "Discount", header: "Discount", type: "number" },
+        { field: "Net", header: "Net Amount", type: "number" },
       ],
-      totals: [],
+      totals: ["Qty", "Amount", "Discount", "Net"],
     },
-    params: [{ name: "branchId", type: "branch", required: true }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
+      // MDY 0032: was the current month only; now From - To, with Discount
+      // and Net so it agrees with the other sales reports.
       return {
-        text: `SELECT (s."StockCode" || ' - ' || s."StockName") AS "StockName", SUM(d."Qty") AS "Qty", d."Price", c."CategoryName"
-         FROM "SaleHdr" h JOIN "SaleDtl" d ON h."SaleID" = d."SaleHDRID"
-         JOIN "StockMaster" s ON d."StockCode"::int = s."StockID"
-         JOIN "CategoryMaster" c ON s."CategoryID" = c."CategoryID"
-         WHERE date_trunc('month', h."SaleDate"::date) = date_trunc('month', ${SQL_NOW} - interval '1 day')
-           AND h."BranchID" = $1
-         GROUP BY s."StockName", d."Price", c."CategoryName", s."StockCode"
-         ORDER BY s."StockName" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "branchId")],
+        text: `SELECT (s."StockCode" || ' - ' || s."StockName") AS "StockName", c."CategoryName",
+                sum(l.qty) AS "Qty", l.price AS "Price", sum(l.amount) AS "Amount",
+                sum(l.discount) AS "Discount", sum(l.net) AS "Net"
+           FROM (${SALE_LINES}) l
+           JOIN "StockMaster" s ON l.stock_id = s."StockID"
+           LEFT JOIN "CategoryMaster" c ON s."CategoryID" = c."CategoryID"
+          GROUP BY s."StockCode", s."StockName", l.price, c."CategoryName"
+          ORDER BY s."StockName", l.price LIMIT ${ROW_LIMIT}`,
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
       };
     },
   },
@@ -214,7 +198,7 @@ const REPORTS = {
       ],
       totals: ["Received"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
       return {
         text: `SELECT p.paymentdate AS "ReceiveDate", p.code AS "SaleVoucher", pm."PatientName" AS "CustomerName",
@@ -223,9 +207,9 @@ const REPORTS = {
          FROM "Payment" p JOIN "SaleHdr" h ON h."SaleCode" = p.code
          JOIN "PatientMaster" pm ON h."PatientID" = pm."PatientID"
          WHERE (p.tablename = 'SALE' OR p.tablename = 'DEBITPAID')
-           AND p.paymentdate::date BETWEEN $1::date AND $2::date AND p.branchid = $3
+           AND p.paymentdate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR p.branchid = $3::int)
          ORDER BY p.paymentdate LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId")],
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
       };
     },
   },
@@ -243,7 +227,7 @@ const REPORTS = {
       ],
       totals: [],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }, { name: "search", type: "text", required: false }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }, { name: "search", type: "text", required: false }],
     build(q) {
       const search = opt(q, "search", "");
       return {
@@ -252,11 +236,11 @@ const REPORTS = {
                 SUM(COALESCE(p.paidamount,0)) AS "LeftOver"
          FROM "SaleHdr" h JOIN "PatientMaster" pm ON h."PatientID" = pm."PatientID"
          LEFT JOIN "Payment" p ON h."SaleCode" = p.code AND p.tablename = 'SALEDEBIT'
-         WHERE h."BranchID" = $1 AND h."SaleDate"::date BETWEEN $2::date AND $3::date
+         WHERE ($1::int IS NULL OR h."BranchID" = $1::int) AND h."SaleDate"::date BETWEEN $2::date AND $3::date
            AND ($4 = '' OR pm."PatientName" ILIKE '%' || $4 || '%' OR pm."PhoneNo" ILIKE '%' || $4 || '%')
          GROUP BY pm."PatientID", pm."PatientName", pm."PhoneNo"
          ORDER BY pm."PatientName" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "branchId"), need(q, "fromDate"), need(q, "toDate"), search],
+        values: [opt(q, "branchId"), need(q, "fromDate"), need(q, "toDate"), search],
       };
     },
   },
@@ -275,7 +259,7 @@ const REPORTS = {
       ],
       totals: ["TotalAmount", "Paid", "LeftOver"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }, { name: "search", type: "text", required: false }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }, { name: "search", type: "text", required: false }],
     build(q) {
       const search = opt(q, "search", "");
       return {
@@ -284,10 +268,10 @@ const REPORTS = {
                 h."TotalAmount", h."Paid", p.paidamount AS "LeftOver"
          FROM "SaleHdr" h JOIN "PatientMaster" pm ON h."PatientID" = pm."PatientID"
          LEFT JOIN "Payment" p ON h."SaleCode" = p.code AND p.tablename = 'SALEDEBIT'
-         WHERE h."BranchID" = $1 AND h."SaleDate"::date BETWEEN $2::date AND $3::date
+         WHERE ($1::int IS NULL OR h."BranchID" = $1::int) AND h."SaleDate"::date BETWEEN $2::date AND $3::date
            AND ($4 = '' OR h."SaleCode" ILIKE '%' || $4 || '%')
          ORDER BY h."SaleCode" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "branchId"), need(q, "fromDate"), need(q, "toDate"), search],
+        values: [opt(q, "branchId"), need(q, "fromDate"), need(q, "toDate"), search],
       };
     },
   },
@@ -306,16 +290,16 @@ const REPORTS = {
       ],
       totals: ["paidamount"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
       return {
         text: `SELECT p.paymentdate, h."SaleCode", p.paidamount, h."TotalAmount", pm."PatientName", pm."PhoneNo", pm."Sex"
          FROM "Payment" p JOIN "SaleHdr" h ON p.code = h."SaleCode"
          JOIN "PatientMaster" pm ON h."PatientID" = pm."PatientID"
          WHERE p.tablename = 'DEBITPAID' AND h."Status" != 'Delete'
-           AND p.paymentdate::date BETWEEN $1::date AND $2::date AND p.branchid = $3
+           AND p.paymentdate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR p.branchid = $3::int)
          ORDER BY h."SaleCode" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId")],
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
       };
     },
   },
@@ -332,43 +316,15 @@ const REPORTS = {
       ],
       totals: ["Amount"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
       return {
         text: `SELECT (s."StockCode" || ' - ' || s."StockName") AS "StockName", SUM(d."Qty") AS "Qty", d."Price", SUM(d."Amount") AS "Amount"
          FROM "SaleDtl" d JOIN "StockMaster" s ON d."StockCode"::int = s."StockID"
          JOIN "SaleHdr" h ON d."SaleHDRID" = h."SaleID"
-         WHERE s."CategoryID" = 2 AND h."SaleDate"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3
+         WHERE s."CategoryID" = 2 AND h."SaleDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
          GROUP BY s."StockCode", s."StockName", d."Price" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId")],
-      };
-    },
-  },
-  refund_by_stock: {
-    label: "Sales Of One Item By Date",
-    category: "Sales",
-    print: {
-      orientation: "portrait",
-      columns: [
-        { field: "SaleDate", header: "Date", type: "date" },
-        { field: "SaleCode", header: "Slip No" },
-        { field: "PatientName", header: "Patient" },
-        { field: "Qty", header: "Qty", type: "int" },
-        { field: "Price", header: "Each", type: "number" },
-        { field: "Amount", header: "Total", type: "number" },
-      ],
-      totals: ["Amount"],
-    },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "stockId", type: "stock", required: true }],
-    build(q) {
-      return {
-        text: `SELECT h."SaleDate", h."SaleCode", p."PatientName", (s."StockCode" || ' - ' || s."StockName") AS "StockName", d."Qty", d."Price", d."Amount"
-         FROM "SaleDtl" d JOIN "SaleHdr" h ON d."SaleHDRID" = h."SaleID"
-         JOIN "PatientMaster" p ON h."PatientID" = p."PatientID"
-         JOIN "StockMaster" s ON d."StockCode"::int = s."StockID"
-         WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND d."StockCode" = $3
-         ORDER BY h."SaleDate" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), String(need(q, "stockId"))],
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
       };
     },
   },
@@ -388,13 +344,18 @@ const REPORTS = {
     build(q) {
       const search = opt(q, "search", "");
       return {
-        text: `SELECT * FROM (
-           SELECT p."PatientID", p."PatientName", p."memberID",
-             (SELECT COUNT(*) FROM "OpticSale" o WHERE o.memberid = p."memberID" AND o.memberid <> ''
-               AND o.createdate::date BETWEEN $1::date AND $2::date) AS "MCount"
-           FROM "PatientMaster" p
-           WHERE p."PatientName" ILIKE '%' || $3 || '%' OR p."memberID" ILIKE '%' || $3 || '%'
-         ) a WHERE a."MCount" > 0 ORDER BY a."MCount" DESC LIMIT ${ROW_LIMIT}`,
+        // MDY 0025: count each member id's uses once, then match customers
+        // (counting per customer timed out on a year of data).
+        // By the sale's date: web-app sales left the optic row's createdate
+        // blank before Phase 4, so they were never counted.
+        text: `WITH u AS MATERIALIZED (
+           SELECT o.memberid, count(*) AS n FROM "OpticSale" o JOIN "SaleHdr" h ON h."SaleID" = o.salehdrid
+            WHERE o.memberid <> '' AND h."SaleDate"::date BETWEEN $1::date AND $2::date
+            GROUP BY o.memberid)
+         SELECT p."PatientID", p."PatientName", p."memberID", u.n AS "MCount"
+           FROM u JOIN "PatientMaster" p ON p."memberID" = u.memberid AND p."memberID" <> ''
+          WHERE p."PatientName" ILIKE '%' || $3 || '%' OR p."memberID" ILIKE '%' || $3 || '%'
+          ORDER BY u.n DESC LIMIT ${ROW_LIMIT}`,
         values: [need(q, "fromDate"), need(q, "toDate"), search],
       };
     },
@@ -423,8 +384,14 @@ const REPORTS = {
          FROM "OpticSale" o
          JOIN "SaleHdr" s ON o.salehdrid = s."SaleID"
          JOIN "PatientMaster" p ON s."PatientID" = p."PatientID"
-         LEFT JOIN "PatientMaster" pm ON o.memberid = pm."memberID"
-         WHERE (s."SaleCode" ILIKE '%' || $1 || '%' OR o.memberid ILIKE '%' || $1 || '%' OR pm."PatientName" ILIKE '%' || $1 || '%')
+         -- MDY 0025: only sales that used a member card (non-member sales
+         -- matched every customer with a blank id), one owner name per card.
+         LEFT JOIN LATERAL (
+           SELECT x."PatientName" FROM "PatientMaster" x
+            WHERE x."memberID" <> '' AND x."memberID" = o.memberid
+            ORDER BY x."PatientID" LIMIT 1) pm ON true
+         WHERE o.memberid <> '' AND btrim(o.memberid) <> ''
+           AND (s."SaleCode" ILIKE '%' || $1 || '%' OR o.memberid ILIKE '%' || $1 || '%' OR pm."PatientName" ILIKE '%' || $1 || '%')
            AND s."SaleDate"::date BETWEEN $2::date AND $3::date
          ORDER BY s."SaleDate" LIMIT ${ROW_LIMIT}`,
         values: [search, need(q, "fromDate"), need(q, "toDate")],
@@ -454,20 +421,20 @@ const REPORTS = {
       totals: ["Qty", "Amount", "Discount", "Net"],
     },
     params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true },
-      { name: "branchId", type: "branch", required: false }, { name: "salesPersonId", type: "salesPerson", required: false }],
+      { name: "branchId", type: "branch", required: false }, { name: "salesPersonId", type: "salesperson", required: false }],
     build(q) {
       // Blank sales person = everyone, with sales that have none listed last as "(not recorded)".
       return {
         text: `WITH l AS (${SALE_LINES})
          SELECT COALESCE(sp."Name", '(not recorded)') AS "SalesPerson", to_char(l.sale_date, 'YYYY-MM-DD') AS "SaleDate",
                 l.sale_code AS "SaleCode", p."PatientName" AS "CustomerName", s."StockCode", s."StockName",
-                l.qty AS "Qty", l.price AS "Price", l.amount AS "Amount", l.discount AS "Discount", l.amount - l.discount AS "Net"
+                l.qty AS "Qty", l.price AS "Price", l.amount AS "Amount", l.discount AS "Discount", l.net AS "Net"
            FROM l
-           LEFT JOIN "SalesPerson" sp ON sp."SalesPersonID" = l."SalesPersonID"
-           LEFT JOIN "PatientMaster" p ON p."PatientID" = l."PatientID"
+           LEFT JOIN "SalesPerson" sp ON sp."SalesPersonID" = l.sales_person_id
+           LEFT JOIN "PatientMaster" p ON p."PatientID" = l.patient_id
            LEFT JOIN "StockMaster" s ON s."StockID" = l.stock_id
-          WHERE $4::int IS NULL OR l."SalesPersonID" = $4::int
-          ORDER BY (sp."SalesPersonID" IS NULL), sp."Name", l.sale_date, l.sale_code, l."SaleDtlID" LIMIT ${ROW_LIMIT}`,
+          WHERE $4::int IS NULL OR l.sales_person_id = $4::int
+          ORDER BY (sp."SalesPersonID" IS NULL), sp."Name", l.sale_date, l.sale_code, l.dtl_id LIMIT ${ROW_LIMIT}`,
         values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId"), opt(q, "salesPersonId")],
       };
     },
@@ -510,46 +477,6 @@ const REPORTS = {
             AND ($3::int IS NULL OR st."BranchID" = $3::int)
           ORDER BY b.branchname, st."FromDate" LIMIT ${ROW_LIMIT}`,
         values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
-      };
-    },
-  },
-  promotion_sales: {
-    label: "Promotion Sales",
-    category: "Sales",
-    print: {
-      orientation: "landscape",
-      columns: [
-        { field: "SaleDate", header: "Date", type: "date" },
-        { field: "SaleCode", header: "Invoice" },
-        { field: "PromotionCode", header: "Promotion" },
-        { field: "CustomerName", header: "Customer" },
-        { field: "StockCode", header: "Stock Code" },
-        { field: "StockName", header: "Stock Name" },
-        { field: "Qty", header: "Qty", type: "int" },
-        { field: "Price", header: "Price", type: "number" },
-        { field: "Amount", header: "Amount", type: "number" },
-        { field: "Discount", header: "Discount", type: "number" },
-        { field: "Net", header: "Net", type: "number" },
-      ],
-      totals: ["Qty", "Amount", "Discount", "Net"],
-    },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true },
-      { name: "branchId", type: "branch", required: false }, { name: "promotionCode", type: "text", required: false }],
-    build(q) {
-      // Every discounted line sold under a promotion (blank code = all).
-      return {
-        text: `SELECT to_char(h."SaleDate"::date, 'YYYY-MM-DD') AS "SaleDate", h."SaleCode", pr."Code" AS "PromotionCode",
-                p."PatientName" AS "CustomerName", s."StockCode", s."StockName", d."Qty", d."Price", d."Amount",
-                d."Discount", d."Amount" - d."Discount" AS "Net"
-           FROM "SaleHdr" h
-           JOIN "Promotion" pr ON pr."PromotionID" = h."PromotionID"
-           JOIN "SaleDtl" d ON d."SaleHDRID" = h."SaleID" AND d."Discount" > 0
-           LEFT JOIN "StockMaster" s ON s."StockID" = d."StockCode"::int
-           LEFT JOIN "PatientMaster" p ON p."PatientID" = h."PatientID"
-          WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
-            AND (NULLIF(btrim($4::text), '') IS NULL OR lower(pr."Code") = lower(btrim($4::text)))
-          ORDER BY h."SaleDate", h."SaleCode", s."StockName" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId"), opt(q, "promotionCode")],
       };
     },
   },
@@ -600,16 +527,16 @@ const REPORTS = {
       ],
       totals: ["TotalAmount", "Discount", "NetAmount", "Receive", "Balance"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
       return {
         text: `SELECT h."PurchaseDate", h."PurchaseCode", s."SupplierName", s."PhoneNo" AS "SupplierInfo",
                 (h."TotalAmount" + h."Discount" + h."Tax") AS "TotalAmount", h."Discount",
                 h."TotalAmount" AS "NetAmount", h."Paid" AS "Receive", h."LeftOver" AS "Balance", h."Note" AS "Remark"
          FROM "PurchaseHdr" h JOIN "SupplierMaster" s ON h."SupplierID" = s."SupplierID"
-         WHERE h."PurchaseDate"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3
+         WHERE h."PurchaseDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
          ORDER BY h."PurchaseDate" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId")],
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
       };
     },
   },
@@ -632,7 +559,7 @@ const REPORTS = {
       ],
       totals: [],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
       return {
         text: `SELECT h."PurchaseDate", h."PurchaseCode", s."SupplierName" AS "CustomerName", s."PhoneNo" AS "SupplierInfo",
@@ -640,9 +567,9 @@ const REPORTS = {
          FROM "PurchaseHdr" h JOIN "PurchaseDtl" d ON h."PurchaseID" = d."PurchaseHDRID"
          JOIN "SupplierMaster" s ON h."SupplierID" = s."SupplierID"
          JOIN "StockMaster" st ON d."StockCode"::int = st."StockID"
-         WHERE h."PurchaseDate"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3
+         WHERE h."PurchaseDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
          ORDER BY h."PurchaseDate" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId")],
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
       };
     },
   },
@@ -660,7 +587,7 @@ const REPORTS = {
       ],
       totals: ["Amount"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }, { name: "supplierId", type: "supplier", required: false }, { name: "categoryId", type: "category", required: false }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }, { name: "supplierId", type: "supplier", required: false }, { name: "categoryId", type: "category", required: false }],
     build(q) {
       const supplierId = opt(q, "supplierId", "");
       const categoryId = opt(q, "categoryId", "");
@@ -671,12 +598,12 @@ const REPORTS = {
          JOIN "StockMaster" s ON d."StockCode"::int = s."StockID"
          JOIN "CategoryMaster" c ON s."CategoryID" = c."CategoryID"
          JOIN "SupplierMaster" sup ON h."SupplierID" = sup."SupplierID"
-         WHERE h."PurchaseDate"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3
+         WHERE h."PurchaseDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
            AND ($4 = '' OR h."SupplierID"::text = $4)
            AND ($5 = '' OR s."CategoryID"::text = $5)
          GROUP BY s."StockCode", s."StockName", d."Price", c."CategoryName", sup."SupplierName"
          ORDER BY s."StockName" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId"), supplierId, categoryId],
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId"), supplierId, categoryId],
       };
     },
   },
@@ -694,7 +621,7 @@ const REPORTS = {
       ],
       totals: [],
     },
-    params: [{ name: "branchId", type: "branch", required: true }],
+    params: [{ name: "branchId", type: "branch", required: false }],
     build(q) {
       return {
         text: `SELECT (s."StockCode" || '-' || s."StockName") AS "StockName", SUM(d."Qty") AS "Qty", d."Price", c."CategoryName"
@@ -702,10 +629,10 @@ const REPORTS = {
          JOIN "StockMaster" s ON d."StockCode"::int = s."StockID"
          JOIN "CategoryMaster" c ON s."CategoryID" = c."CategoryID"
          WHERE date_trunc('month', h."PurchaseDate"::date) = date_trunc('month', ${SQL_NOW} - interval '1 day')
-           AND h."BranchID" = $1
+           AND ($1::int IS NULL OR h."BranchID" = $1::int)
          GROUP BY s."StockCode", s."StockName", d."Price", c."CategoryName"
          ORDER BY s."StockName" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "branchId")],
+        values: [opt(q, "branchId")],
       };
     },
   },
@@ -723,16 +650,16 @@ const REPORTS = {
       ],
       totals: ["Paid"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
       return {
         text: `SELECT p.paymentdate AS "ReceiveDate", p.code AS "SaleVoucher", sm."SupplierName", sm."PhoneNo" AS "CustomerInfo", p.paidamount AS "Paid"
          FROM "Payment" p JOIN "PurchaseHdr" h ON h."PurchaseCode" = p.code
          JOIN "SupplierMaster" sm ON h."SupplierID" = sm."SupplierID"
          WHERE (p.tablename = 'PURCHASE' OR p.tablename = 'CREDITPAID')
-           AND p.paymentdate::date BETWEEN $1::date AND $2::date AND p.branchid = $3
+           AND p.paymentdate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR p.branchid = $3::int)
          ORDER BY p.paymentdate LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId")],
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
       };
     },
   },
@@ -751,16 +678,16 @@ const REPORTS = {
       ],
       totals: ["TotalAmount", "Paid", "LeftOver"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }, { name: "supplierId", type: "supplier", required: false }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }, { name: "supplierId", type: "supplier", required: false }],
     build(q) {
       const supplierId = opt(q, "supplierId", "");
       return {
         text: `SELECT h."PurchaseCode", h."PurchaseDate", s."SupplierName", h."Discount", h."Tax", h."TotalAmount", h."Paid", h."LeftOver", h."Note"
          FROM "PurchaseHdr" h JOIN "SupplierMaster" s ON h."SupplierID" = s."SupplierID"
-         WHERE h."Status" = 'LEFTOVER' AND h."PurchaseDate"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3
+         WHERE h."Status" = 'LEFTOVER' AND h."PurchaseDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
            AND ($4 = '' OR h."SupplierID"::text = $4)
          ORDER BY h."PurchaseDate" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId"), supplierId],
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId"), supplierId],
       };
     },
   },
@@ -780,7 +707,7 @@ const REPORTS = {
       ],
       totals: [],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }, { name: "type", type: "select", options: ["RETURN", "DAMAGE"], required: true }, { name: "supplierId", type: "supplier", required: false }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }, { name: "type", type: "select", options: ["RETURN", "DAMAGE"], required: true }, { name: "supplierId", type: "supplier", required: false }],
     build(q) {
       const supplierId = opt(q, "supplierId", "");
       return {
@@ -791,10 +718,10 @@ const REPORTS = {
          JOIN "CategoryMaster" c ON s."CategoryID" = c."CategoryID"
          JOIN "SupplierMaster" sm ON h."SupplierID" = sm."SupplierID"
          WHERE ($5 = '' OR h."SupplierID"::text = $5)
-           AND h."Date"::date BETWEEN $1::date AND $2::date AND h."Type" = $4 AND h."BranchID" = $3
+           AND h."Date"::date BETWEEN $1::date AND $2::date AND h."Type" = $4 AND ($3::int IS NULL OR h."BranchID" = $3::int)
          GROUP BY h."Date", s."StockCode", s."StockName", d."Price", c."CategoryName", sm."SupplierName", h."Type"
          ORDER BY h."Date" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId"), need(q, "type"), supplierId],
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId"), need(q, "type"), supplierId],
       };
     },
   },
@@ -812,7 +739,7 @@ const REPORTS = {
       ],
       totals: [],
     },
-    params: [{ name: "branchId", type: "branch", required: true }, { name: "status", type: "select", options: ["PAID", "LEFTOVER"], required: true }],
+    params: [{ name: "branchId", type: "branch", required: false }, { name: "status", type: "select", options: ["PAID", "LEFTOVER"], required: true }],
     build(q) {
       return {
         text: `SELECT (s."StockCode" || ' - ' || s."StockName") AS "StockName", SUM(d."Qty") AS "Qty", d."Price", c."CategoryName", h."Status"
@@ -820,10 +747,10 @@ const REPORTS = {
          JOIN "StockMaster" s ON d."StockCode"::int = s."StockID"
          JOIN "CategoryMaster" c ON s."CategoryID" = c."CategoryID"
          WHERE date_trunc('month', h."Date"::date) = date_trunc('month', ${SQL_NOW} - interval '1 day')
-           AND h."Status" = $2 AND h."BranchID" = $1
+           AND h."Status" = $2 AND ($1::int IS NULL OR h."BranchID" = $1::int)
          GROUP BY s."StockCode", s."StockName", d."Price", c."CategoryName", h."Status"
          ORDER BY s."StockName" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "branchId"), need(q, "status")],
+        values: [opt(q, "branchId"), need(q, "status")],
       };
     },
   },
@@ -843,16 +770,16 @@ const REPORTS = {
       ],
       totals: ["TotalAmount", "Paid", "LeftOver"],
     },
-    params: [{ name: "branchId", type: "branch", required: true }, { name: "type", type: "select", options: ["RETURN", "DAMAGE"], required: true }, { name: "supplierId", type: "supplier", required: false }],
+    params: [{ name: "branchId", type: "branch", required: false }, { name: "type", type: "select", options: ["RETURN", "DAMAGE"], required: true }, { name: "supplierId", type: "supplier", required: false }],
     build(q) {
       const supplierId = opt(q, "supplierId", "");
       return {
         text: `SELECT h."ReturnCode", h."Date", s."SupplierName", h."TotalAmount", h."Paid", h."LeftOver", h."Note", h."Type"
          FROM "ReturnHdr" h JOIN "SupplierMaster" s ON h."SupplierID" = s."SupplierID"
-         WHERE h."BranchID" = $1 AND h."Status" = 'LEFTOVER' AND h."Type" = $2
+         WHERE ($1::int IS NULL OR h."BranchID" = $1::int) AND h."Status" = 'LEFTOVER' AND h."Type" = $2
            AND ($3 = '' OR h."SupplierID"::text = $3)
          ORDER BY h."Date" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "branchId"), need(q, "type"), supplierId],
+        values: [opt(q, "branchId"), need(q, "type"), supplierId],
       };
     },
   },
@@ -890,6 +817,8 @@ const REPORTS = {
     print: {
       orientation: "portrait",
       columns: [
+        { field: "ReturnDate", header: "Return Date", type: "date" },
+        { field: "SaleCode", header: "Sale Code" },
         { field: "StockName", header: "Stock Name" },
         { field: "CategoryName", header: "Category" },
         { field: "PatientName", header: "Customer" },
@@ -899,19 +828,22 @@ const REPORTS = {
       ],
       totals: ["Amount"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
+      // MDY 0011: one row per return per item, with the return date and the
+      // invoice the items came back from.
       return {
-        text: `SELECT (s."StockCode" || ' - ' || s."StockName") AS "StockName", SUM(d."Qty") AS "Qty", d."Price", c."CategoryName", pm."PatientName",
+        text: `SELECT to_char(h."ReturnDate"::date, 'YYYY-MM-DD') AS "ReturnDate", h."SaleCode",
+                (s."StockCode" || ' - ' || s."StockName") AS "StockName", SUM(d."Qty") AS "Qty", d."Price", c."CategoryName", pm."PatientName",
                 SUM(d."Amount") AS "Amount"
          FROM "SaleReturnHDR" h JOIN "SaleReturnDtl" d ON h."SaleReturnHDRID" = d."SaleReturnHdrID"
          JOIN "StockMaster" s ON d."StockID" = s."StockID"
-         JOIN "CategoryMaster" c ON s."CategoryID" = c."CategoryID"
-         JOIN "PatientMaster" pm ON h."PatientID" = pm."PatientID"
-         WHERE h."ReturnDate"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3
-         GROUP BY s."StockCode", s."StockName", d."Price", c."CategoryName", pm."PatientName"
-         ORDER BY s."StockName" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId")],
+         LEFT JOIN "CategoryMaster" c ON s."CategoryID" = c."CategoryID"
+         LEFT JOIN "PatientMaster" pm ON h."PatientID" = pm."PatientID"
+         WHERE h."ReturnDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
+         GROUP BY h."SaleReturnHDRID", h."ReturnDate", h."SaleCode", s."StockCode", s."StockName", d."Price", c."CategoryName", pm."PatientName"
+         ORDER BY h."ReturnDate", h."SaleCode", s."StockName" LIMIT ${ROW_LIMIT}`,
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
       };
     },
   },
@@ -1079,14 +1011,14 @@ const REPORTS = {
       ],
       totals: ["TotalExpense"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
       return {
         text: `SELECT et.expensetype AS "ExpenseType", SUM(e.amount) AS "TotalExpense"
          FROM "Expense" e JOIN "ExpenseType" et ON e.expensetypeid = et.expensetypeid
-         WHERE e.expensedate::date BETWEEN $1::date AND $2::date AND e.status != 'delete' AND e.branchid = $3
+         WHERE e.expensedate::date BETWEEN $1::date AND $2::date AND e.status != 'delete' AND ($3::int IS NULL OR e.branchid = $3::int)
          GROUP BY et.expensetype LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId")],
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
       };
     },
   },
@@ -1109,24 +1041,52 @@ const REPORTS = {
       ],
       totals: ["SaleTotal", "SaleReturnTotal", "ServiceTotal", "PurchaseTotal", "ReturnTotal", "DamageTotal", "TransferIn", "TransferOut", "ExpenseTotal"],
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
+      // MDY 0024: each source totalled per day once and joined to the days
+      // (nine sub-queries for every day were slow). Blank branch = all;
+      // transfers between the shop's own branches then show 0.
       return {
-        text: `SELECT d::date AS "SaleDate",
-           COALESCE((SELECT SUM("TotalAmount") FROM "SaleHdr" WHERE "SaleDate"::date = d::date AND "BranchID" = $3), 0) AS "SaleTotal",
-           COALESCE((SELECT SUM("ReturnBalance") FROM "SaleReturnHDR" WHERE "ReturnDate"::date = d::date AND "BranchID" = $3), 0) AS "SaleReturnTotal",
-           COALESCE((SELECT SUM(dt."Amount") FROM "SaleHdr" h JOIN "SaleDtl" dt ON h."SaleID" = dt."SaleHDRID"
+        text: `WITH days AS (SELECT d::date AS d FROM generate_series($1::date, $2::date, interval '1 day') AS d),
+         sale AS (
+           SELECT "SaleDate"::date AS d, sum("TotalAmount") AS v FROM "SaleHdr"
+            WHERE "SaleDate" >= $1::date AND "SaleDate" < $2::date + 1 AND ($3::int IS NULL OR "BranchID" = $3::int) GROUP BY 1),
+         sret AS (
+           SELECT "ReturnDate"::date AS d, sum("ReturnBalance") AS v FROM "SaleReturnHDR"
+            WHERE "ReturnDate" >= $1::date AND "ReturnDate" < $2::date + 1 AND ($3::int IS NULL OR "BranchID" = $3::int) GROUP BY 1),
+         service AS (
+           SELECT h."SaleDate"::date AS d, sum(dt."Amount") AS v
+             FROM "SaleHdr" h JOIN "SaleDtl" dt ON h."SaleID" = dt."SaleHDRID"
              JOIN "StockMaster" s ON dt."StockCode"::int = s."StockID"
-             WHERE s."CategoryID" = 2 AND h."BranchID" = $3 AND h."SaleDate"::date = d::date), 0) AS "ServiceTotal",
-           COALESCE((SELECT SUM("TotalAmount") FROM "PurchaseHdr" WHERE "PurchaseDate"::date = d::date AND "BranchID" = $3), 0) AS "PurchaseTotal",
-           COALESCE((SELECT SUM("TotalAmount") FROM "ReturnHdr" WHERE "Type" = 'RETURN' AND "Date"::date = d::date AND "BranchID" = $3), 0) AS "ReturnTotal",
-           COALESCE((SELECT SUM("TotalAmount") FROM "ReturnHdr" WHERE "Type" = 'DAMAGE' AND "Date"::date = d::date AND "BranchID" = $3), 0) AS "DamageTotal",
-           COALESCE((SELECT SUM("TotalAmount") FROM "TransferHdr" WHERE "TransferDate"::date = d::date AND "ToBranchID" = $3 AND "TransferStatus" = 'Done'), 0) AS "TransferIn",
-           COALESCE((SELECT SUM("TotalAmount") FROM "TransferHdr" WHERE "TransferDate"::date = d::date AND "FromBranchID" = $3), 0) AS "TransferOut",
-           COALESCE((SELECT SUM(amount) FROM "Expense" WHERE status != 'delete' AND expensedate::date = d::date AND branchid = $3), 0) AS "ExpenseTotal"
-         FROM generate_series($1::date, $2::date, interval '1 day') AS d
-         ORDER BY d LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), need(q, "branchId")],
+            WHERE s."CategoryID" = 2 AND h."SaleDate" >= $1::date AND h."SaleDate" < $2::date + 1 AND ($3::int IS NULL OR h."BranchID" = $3::int)
+            GROUP BY 1),
+         purchase AS (
+           SELECT "PurchaseDate"::date AS d, sum("TotalAmount") AS v FROM "PurchaseHdr"
+            WHERE "PurchaseDate" >= $1::date AND "PurchaseDate" < $2::date + 1 AND ($3::int IS NULL OR "BranchID" = $3::int) GROUP BY 1),
+         ret AS (
+           SELECT "Date"::date AS d, sum("TotalAmount") FILTER (WHERE "Type" = 'RETURN') AS r,
+                  sum("TotalAmount") FILTER (WHERE "Type" = 'DAMAGE') AS dm
+             FROM "ReturnHdr"
+            WHERE "Date" >= $1::date AND "Date" < $2::date + 1 AND ($3::int IS NULL OR "BranchID" = $3::int) GROUP BY 1),
+         tin AS (
+           SELECT "TransferDate"::date AS d, sum("TotalAmount") AS v FROM "TransferHdr"
+            WHERE "TransferDate" >= $1::date AND "TransferDate" < $2::date + 1 AND "ToBranchID" = $3::int AND "TransferStatus" = 'Done' GROUP BY 1),
+         tout AS (
+           SELECT "TransferDate"::date AS d, sum("TotalAmount") AS v FROM "TransferHdr"
+            WHERE "TransferDate" >= $1::date AND "TransferDate" < $2::date + 1 AND "FromBranchID" = $3::int GROUP BY 1),
+         exp AS (
+           SELECT expensedate::date AS d, sum(amount) AS v FROM "Expense"
+            WHERE status != 'delete' AND expensedate >= $1::date AND expensedate < $2::date + 1 AND ($3::int IS NULL OR branchid = $3::int) GROUP BY 1)
+         SELECT days.d AS "SaleDate",
+                COALESCE(sale.v, 0) AS "SaleTotal", COALESCE(sret.v, 0) AS "SaleReturnTotal", COALESCE(service.v, 0) AS "ServiceTotal",
+                COALESCE(purchase.v, 0) AS "PurchaseTotal", COALESCE(ret.r, 0) AS "ReturnTotal", COALESCE(ret.dm, 0) AS "DamageTotal",
+                COALESCE(tin.v, 0) AS "TransferIn", COALESCE(tout.v, 0) AS "TransferOut", COALESCE(exp.v, 0) AS "ExpenseTotal"
+           FROM days
+           LEFT JOIN sale ON sale.d = days.d LEFT JOIN sret ON sret.d = days.d LEFT JOIN service ON service.d = days.d
+           LEFT JOIN purchase ON purchase.d = days.d LEFT JOIN ret ON ret.d = days.d
+           LEFT JOIN tin ON tin.d = days.d LEFT JOIN tout ON tout.d = days.d LEFT JOIN exp ON exp.d = days.d
+          ORDER BY days.d LIMIT ${ROW_LIMIT}`,
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
       };
     },
   },
@@ -1182,28 +1142,28 @@ const REPORTS = {
         ],
       },
     },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: true }],
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
       const fromDate = need(q, "fromDate");
       const toDate = need(q, "toDate");
-      const branchId = need(q, "branchId");
+      const branchId = opt(q, "branchId");
       return {
         text: `WITH raw AS (
            SELECT
-             COALESCE((SELECT SUM(p.paidamount) FROM "Payment" p WHERE p.tablename = 'SALE' AND p.paymentdate::date BETWEEN $1::date AND $2::date AND p.branchid = $3), 0) AS "SALE",
-             COALESCE((SELECT SUM(p.paidamount) FROM "Payment" p WHERE p.tablename = 'DEBITPAID' AND p.paymentdate::date BETWEEN $1::date AND $2::date AND p.branchid = $3), 0) AS "DEBITPAID",
-             COALESCE((SELECT SUM(p.paidamount) FROM "Payment" p WHERE p.tablename = 'PURCHASE' AND p.paymentdate::date BETWEEN $1::date AND $2::date AND p.branchid = $3), 0) AS "PURCHASE",
-             COALESCE((SELECT SUM(p.paidamount) FROM "Payment" p WHERE p.tablename = 'CREDITPAID' AND p.paymentdate::date BETWEEN $1::date AND $2::date AND p.branchid = $3), 0) AS "CREDITPAID",
-             COALESCE((SELECT SUM(p.paidamount) FROM "Payment" p WHERE p.tablename = 'SALERETURN' AND p.paymentdate::date BETWEEN $1::date AND $2::date AND p.branchid = $3), 0) AS "SALERETURN",
-             COALESCE((SELECT SUM(p.paidamount) FROM "Payment" p WHERE p.tablename = 'DEBITRETURN' AND p.paymentdate::date BETWEEN $1::date AND $2::date AND p.branchid = $3), 0) AS "DEBITRETURN",
-             COALESCE((SELECT SUM(h."Paid") FROM "ReturnHdr" h WHERE h."Type" = 'RETURN' AND h."Date"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3), 0) AS "PRETURN",
-             COALESCE((SELECT SUM(h."LeftOver") FROM "ReturnHdr" h WHERE h."Type" = 'RETURN' AND h."Date"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3), 0) AS "PDEBIT",
-             COALESCE((SELECT SUM(h."TotalAmount") FROM "ReturnHdr" h WHERE h."Type" = 'DAMAGE' AND h."Date"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3), 0) AS "DAMAGE",
-             COALESCE((SELECT SUM(h."LeftOver") FROM "SaleHdr" h WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3), 0) AS "DEBIT",
-             COALESCE((SELECT SUM(h."LeftOver") FROM "PurchaseHdr" h WHERE h."PurchaseDate"::date BETWEEN $1::date AND $2::date AND h."BranchID" = $3), 0) AS "CREDIT",
+             COALESCE((SELECT SUM(p.paidamount) FROM "Payment" p WHERE p.tablename = 'SALE' AND p.paymentdate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR p.branchid = $3::int)), 0) AS "SALE",
+             COALESCE((SELECT SUM(p.paidamount) FROM "Payment" p WHERE p.tablename = 'DEBITPAID' AND p.paymentdate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR p.branchid = $3::int)), 0) AS "DEBITPAID",
+             COALESCE((SELECT SUM(p.paidamount) FROM "Payment" p WHERE p.tablename = 'PURCHASE' AND p.paymentdate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR p.branchid = $3::int)), 0) AS "PURCHASE",
+             COALESCE((SELECT SUM(p.paidamount) FROM "Payment" p WHERE p.tablename = 'CREDITPAID' AND p.paymentdate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR p.branchid = $3::int)), 0) AS "CREDITPAID",
+             COALESCE((SELECT SUM(p.paidamount) FROM "Payment" p WHERE p.tablename = 'SALERETURN' AND p.paymentdate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR p.branchid = $3::int)), 0) AS "SALERETURN",
+             COALESCE((SELECT SUM(p.paidamount) FROM "Payment" p WHERE p.tablename = 'DEBITRETURN' AND p.paymentdate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR p.branchid = $3::int)), 0) AS "DEBITRETURN",
+             COALESCE((SELECT SUM(h."Paid") FROM "ReturnHdr" h WHERE h."Type" = 'RETURN' AND h."Date"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)), 0) AS "PRETURN",
+             COALESCE((SELECT SUM(h."LeftOver") FROM "ReturnHdr" h WHERE h."Type" = 'RETURN' AND h."Date"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)), 0) AS "PDEBIT",
+             COALESCE((SELECT SUM(h."TotalAmount") FROM "ReturnHdr" h WHERE h."Type" = 'DAMAGE' AND h."Date"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)), 0) AS "DAMAGE",
+             COALESCE((SELECT SUM(h."LeftOver") FROM "SaleHdr" h WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)), 0) AS "DEBIT",
+             COALESCE((SELECT SUM(h."LeftOver") FROM "PurchaseHdr" h WHERE h."PurchaseDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)), 0) AS "CREDIT",
              COALESCE((SELECT SUM(dt."Amount") FROM "SaleHdr" h JOIN "SaleDtl" dt ON h."SaleID" = dt."SaleHDRID" JOIN "StockMaster" s ON dt."StockCode"::int = s."StockID"
-               WHERE s."CategoryID" = 2 AND h."BranchID" = $3 AND h."SaleDate"::date BETWEEN $1::date AND $2::date), 0) AS "REFUND",
-             COALESCE((SELECT SUM(amount) FROM "Expense" WHERE status != 'delete' AND expensedate::date BETWEEN $1::date AND $2::date AND branchid = $3), 0) AS "EXPENSE",
+               WHERE s."CategoryID" = 2 AND ($3::int IS NULL OR h."BranchID" = $3::int) AND h."SaleDate"::date BETWEEN $1::date AND $2::date), 0) AS "REFUND",
+             COALESCE((SELECT SUM(amount) FROM "Expense" WHERE status != 'delete' AND expensedate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR branchid = $3::int)), 0) AS "EXPENSE",
              COALESCE((SELECT SUM("TotalAmount") FROM "TransferHdr" WHERE "TransferDate"::date BETWEEN $1::date AND $2::date AND "ToBranchID" = $3 AND "TransferStatus" = 'Done'), 0) AS "TransferIn",
              COALESCE((SELECT SUM("TotalAmount") FROM "TransferHdr" WHERE "TransferDate"::date BETWEEN $1::date AND $2::date AND "FromBranchID" = $3), 0) AS "TransferOut"
          )
@@ -1332,6 +1292,9 @@ const REPORTS = {
       };
     },
   },
+  // Reports ported from MDY in Phase 4 (sales, customers, stock,
+  // profitability, internal control).
+  ...MORE_REPORTS,
 };
 
 // A report with a `perm` is shown only to superusers and users holding that

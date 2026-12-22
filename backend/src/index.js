@@ -3,6 +3,7 @@ const express = require("express");
 const cors = require("cors");
 const pool = require("./db/pool");
 const requireAuth = require("./middleware/requireAuth");
+const { activityLog } = require("./middleware/activityLog");
 const requireScreen = require("./middleware/requireScreen");
 const { requireScreenForWrites } = requireScreen;
 const authRoutes = require("./routes/auth");
@@ -44,6 +45,8 @@ app.get("/api/health", async (req, res) => {
 
 app.use("/api/auth", authRoutes);
 app.use("/api", requireAuth);
+// One User Activity Log row per successful change (migration 011).
+app.use("/api", activityLog);
 
 // Shared lookups (read by many screens regardless of menu access): reads stay
 // open to any authenticated user - gating them would break the transaction

@@ -157,7 +157,7 @@ async function create(req, res, next) {
     const qtyError = await returnQtyError(client, body.saleId, sale.SaleCode, body.items);
     if (qtyError) { await client.query("ROLLBACK"); return res.status(400).json({ errors: [qtyError] }); }
 
-    const user = body.user || "web";
+    const user = sessionUser(req);
     const returnDate = localNow();
     const returnAmount = body.items.reduce((sum, it) => sum + Number(it.qty) * Number(it.price), 0);
     const prevLeftover = Number(sale.LeftOver) || 0;

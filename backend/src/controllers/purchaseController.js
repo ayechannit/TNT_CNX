@@ -118,7 +118,7 @@ async function create(req, res, next) {
     await client.query("BEGIN");
 
     const purchaseDate = body.purchaseDate || localToday();
-    const user = body.user || "web";
+    const user = sessionUser(req);
     const discount = Number(body.discount) || 0;
     const tax = Number(body.tax) || 0;
     const itemsTotal = body.items.reduce((sum, it) => sum + Number(it.qty) * Number(it.price), 0);
@@ -194,7 +194,7 @@ async function update(req, res, next) {
     await client.query(`DELETE FROM "Payment" WHERE code = $1`, [existing.PurchaseCode]);
 
     const purchaseDate = body.purchaseDate || localToday();
-    const user = body.user || "web";
+    const user = sessionUser(req);
     const discount = Number(body.discount) || 0;
     const tax = Number(body.tax) || 0;
     const itemsTotal = body.items.reduce((sum, it) => sum + Number(it.qty) * Number(it.price), 0);
@@ -248,7 +248,7 @@ async function markPaid(req, res, next) {
   const client = await pool.connect();
   try {
     const { id } = req.params;
-    const user = req.body.user || "web";
+    const user = sessionUser(req);
     await client.query("BEGIN");
 
     const purchaseRes = await client.query(`SELECT "PurchaseCode","LeftOver","Status","BranchID" FROM "PurchaseHdr" WHERE "PurchaseID" = $1`, [id]);

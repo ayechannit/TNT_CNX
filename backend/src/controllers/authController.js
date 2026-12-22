@@ -1,6 +1,7 @@
 const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 const pool = require("../db/pool");
+const { logLogin } = require("../middleware/activityLog");
 
 const JWT_SECRET = process.env.JWT_SECRET;
 const TOKEN_TTL = "12h";
@@ -53,6 +54,7 @@ async function login(req, res, next) {
       { expiresIn: TOKEN_TTL }
     );
 
+    await logLogin(user.UserName);
     res.json({
       token,
       user: { userId: user.UserID, userName: user.UserName, realName: user.RealName },

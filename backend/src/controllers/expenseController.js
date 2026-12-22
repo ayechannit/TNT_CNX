@@ -77,7 +77,7 @@ async function create(req, res, next) {
         (expensetypeid, expensedate, description, amount, status, createuser, createdate, updateuser, updatedate, branchid, "LastModifiedDate")
        VALUES ($1,$2,$3,$4,'active',$5,$6,$5,$6,$7,$6)
        RETURNING expenseid`,
-      [body.expensetypeid, body.expensedate, body.description.trim(), body.amount, body.user || "web", now, body.branchid]
+      [body.expensetypeid, body.expensedate, body.description.trim(), body.amount, sessionUser(req), now, body.branchid]
     );
     res.status(201).json({ expenseid: rows[0].expenseid });
   } catch (err) {
@@ -98,7 +98,7 @@ async function update(req, res, next) {
         expensetypeid = $1, expensedate = $2, description = $3, amount = $4,
         updateuser = $5, updatedate = $6, branchid = $7, "LastModifiedDate" = $6
        WHERE expenseid = $8 AND status <> 'delete'`,
-      [body.expensetypeid, body.expensedate, body.description.trim(), body.amount, body.user || "web", now, body.branchid, id]
+      [body.expensetypeid, body.expensedate, body.description.trim(), body.amount, sessionUser(req), now, body.branchid, id]
     );
     if (rowCount === 0) return res.status(404).json({ error: "Not found" });
     res.json({ ok: true });

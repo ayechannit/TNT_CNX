@@ -197,8 +197,9 @@ async function writeSaleContents(client, { saleId, saleCode, saleDate, body, use
     await client.query(
       `INSERT INTO "OpticSale"
         (salehdrid, memberid, deliverydate, sphereod, sphereos, cylinderod, cylinderos,
-         axisod, axisos, prismod, prismos, pdmm, addpower, status, createuser, updateuser, branchid)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15,$16)`,
+         axisod, axisos, prismod, prismos, pdmm, addpower, status, createuser, updateuser, branchid,
+         createdate, updatedate)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15,$16,${SQL_NOW},${SQL_NOW})`,
       [saleId, o.memberid || null, o.deliverydate || null, o.sphereod || null, o.sphereos || null,
         o.cylinderod || null, o.cylinderos || null, o.axisod || null, o.axisos || null,
         o.prismod || null, o.prismos || null, o.pdmm || null, o.addpower || null,
@@ -211,9 +212,14 @@ async function writeSaleContents(client, { saleId, saleCode, saleDate, body, use
     const rule = promo && promo.rules.get(Number(item.stockId));
     const lineOff = rule ? lineDiscount(rule.type, rule.value, item.price, item.qty) : 0;
     await client.query(
+      // CostPrice (migration 011): the item's average purchase price now,
+      // kept on the line so profit reports stay right when prices change.
       `INSERT INTO "SaleDtl"
-        ("SaleHDRID","StockCode","Qty","Price","Amount","Discount","CreateUser","CreateDate","UpdateUser","UpdateDate")
-       VALUES ($1,$2,$3,$4,$5,$6,$7,${SQL_NOW},$7,${SQL_NOW})`,
+        ("SaleHDRID","StockCode","Qty","Price","Amount","Discount","CostPrice","CreateUser","CreateDate","UpdateUser","UpdateDate")
+       VALUES ($1,$2,$3,$4,$5,$6,
+               (SELECT round(sum(pd."Amount") / NULLIF(sum(pd."Qty"), 0), 2) FROM "PurchaseDtl" pd
+                 WHERE pd."StockCode"::int = $2::varchar::int AND pd."Qty" > 0),
+               $7,${SQL_NOW},$7,${SQL_NOW})`,
       [saleId, String(item.stockId), item.qty, item.price, amount, lineOff, user]
     );
     // Don't write item.price back to StockMaster.sellprice: the stock's sell
@@ -289,7 +295,7 @@ async function markPaid(req, res, next) {
   const client = await pool.connect();
   try {
     const { id } = req.params;
-    const user = (req.user && req.user.userName) || req.body.user || "web";
+    const user = sessionUser(req);
     await client.query("BEGIN");
 
     const saleRes = await client.query(`SELECT "SaleCode","LeftOver","TotalAmount","Status","BranchID" FROM "SaleHdr" WHERE "SaleID" = $1 FOR UPDATE`, [id]);

@@ -272,3 +272,7 @@
 .reports-statement-value {
   font-variant-numeric: tabular-nums;
 }
+
+/* "Search in results" box above the report table. */
+.reports-results-meta { display: flex; align-items: center; gap: 12px; }
+.reports-result-search { max-width: 280px; }
