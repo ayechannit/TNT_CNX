@@ -147,7 +147,7 @@ export default function ReportsPage() {
     }
   }
 
-  // Sales By Stock narrows step by step: Group -> its categories -> stock.
+  // Sales By Product narrows step by step: Group -> its categories -> stock.
   const hasGroupParam = activeReport?.params.some((p) => p.type === "group");
   const categoriesShown = hasGroupParam && params.groupId
     ? categories.filter((c) => String(c.GroupID) === String(params.groupId))

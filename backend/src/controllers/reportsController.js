@@ -115,42 +115,6 @@ const REPORTS = {
       };
     },
   },
-  sales_by_cashier: {
-    label: "Sales By Item / Cashier",
-    category: "Sales",
-    print: {
-      orientation: "portrait",
-      columns: [
-        { field: "StockName", header: "Stock Name" },
-        { field: "CategoryName", header: "Category" },
-        { field: "Qty", header: "Qty", type: "int" },
-        { field: "Price", header: "Each", type: "number" },
-        { field: "Amount", header: "Total", type: "number" },
-      ],
-      totals: ["Amount"],
-    },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }, { name: "cashierUserId", type: "text", required: false }],
-    build(q) {
-      const cashier = opt(q, "cashierUserId", "");
-      return {
-        text: `SELECT (s."StockCode" || ' - ' || s."StockName") AS "StockName", SUM(d."Qty") AS "Qty", d."Price", c."CategoryName", u."RealName",
-                SUM(d."Amount") AS "Amount"
-         FROM "SaleHdr" h JOIN "SaleDtl" d ON h."SaleID" = d."SaleHDRID"
-         JOIN "StockMaster" s ON d."StockCode"::int = s."StockID"
-         JOIN "CategoryMaster" c ON s."CategoryID" = c."CategoryID"
-         -- CreateUser is the old numeric UserID for Windows-app sales, but
-         -- the user NAME for sales made in this web app; match either. A
-         -- bare ::int cast crashed the report on any web sale.
-         LEFT JOIN "UserMaster" u ON u."UserID"::text = h."CreateUser" OR u."UserName" = h."CreateUser"
-         WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
-           AND ($4 = '' OR h."CreateUser" = $4
-                OR h."CreateUser" = (SELECT "UserName" FROM "UserMaster" WHERE "UserID"::text = $4))
-         GROUP BY s."StockCode", s."StockName", d."Price", c."CategoryName", u."RealName"
-         ORDER BY s."StockName" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId"), cashier],
-      };
-    },
-  },
   monthly_sale_by_item: {
     label: "Sale By Item (From - To Date)",
     category: "Sales",
@@ -184,38 +148,8 @@ const REPORTS = {
       };
     },
   },
-  cash_receipts_sale: {
-    label: "Cash Receipts (Sales)",
-    category: "Sales",
-    print: {
-      orientation: "portrait",
-      columns: [
-        { field: "ReceiveDate", header: "Receive Date", type: "date" },
-        { field: "SaleVoucher", header: "Sale Voucher" },
-        { field: "CustomerName", header: "Customer Name" },
-        { field: "CustomerInfo", header: "Customer Info" },
-        { field: "memberID", header: "Member ID" },
-        { field: "Received", header: "Received", type: "number" },
-      ],
-      totals: ["Received"],
-    },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
-    build(q) {
-      return {
-        text: `SELECT p.paymentdate AS "ReceiveDate", p.code AS "SaleVoucher", pm."PatientName" AS "CustomerName",
-                (COALESCE(pm."Age",'') || '/' || COALESCE(pm."PhoneNo",'')) AS "CustomerInfo", pm."memberID",
-                p.paidamount AS "Received"
-         FROM "Payment" p JOIN "SaleHdr" h ON h."SaleCode" = p.code
-         JOIN "PatientMaster" pm ON h."PatientID" = pm."PatientID"
-         WHERE (p.tablename = 'SALE' OR p.tablename = 'DEBITPAID')
-           AND p.paymentdate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR p.branchid = $3::int)
-         ORDER BY p.paymentdate LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
-      };
-    },
-  },
   sale_debtors_by_customer: {
-    label: "Sale Debtors By Customer",
+    label: "Customer Receivable Report",
     category: "Sales",
     print: {
       orientation: "portrait",
@@ -246,7 +180,7 @@ const REPORTS = {
     },
   },
   sale_debtors_by_voucher: {
-    label: "Sale Debtors By Voucher",
+    label: "Supplier Payables Report",
     category: "Sales",
     print: {
       orientation: "portrait",
@@ -276,36 +210,8 @@ const REPORTS = {
       };
     },
   },
-  sale_debit_receive: {
-    label: "Sale Debit Payments Received",
-    category: "Sales",
-    print: {
-      orientation: "portrait",
-      columns: [
-        { field: "paymentdate", header: "Paid Date", type: "date" },
-        { field: "SaleCode", header: "Code" },
-        { field: "PatientName", header: "Customer Name" },
-        { field: "PhoneNo", header: "Phone No" },
-        { field: "Sex", header: "Sex" },
-        { field: "paidamount", header: "Paid Amount", type: "number" },
-      ],
-      totals: ["paidamount"],
-    },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
-    build(q) {
-      return {
-        text: `SELECT p.paymentdate, h."SaleCode", p.paidamount, h."TotalAmount", pm."PatientName", pm."PhoneNo", pm."Sex"
-         FROM "Payment" p JOIN "SaleHdr" h ON p.code = h."SaleCode"
-         JOIN "PatientMaster" pm ON h."PatientID" = pm."PatientID"
-         WHERE p.tablename = 'DEBITPAID' AND h."Status" != 'Delete'
-           AND p.paymentdate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR p.branchid = $3::int)
-         ORDER BY h."SaleCode" LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
-      };
-    },
-  },
   refund_service_sales: {
-    label: "Service Sales (Category 2) Summary",
+    label: "Test Fees Report",
     category: "Sales",
     print: {
       orientation: "portrait",
@@ -315,87 +221,23 @@ const REPORTS = {
         { field: "Price", header: "Each", type: "number" },
         { field: "Amount", header: "Total", type: "number" },
       ],
-      totals: ["Amount"],
+      group: { field: "FeeType", subtotalLabel: "Type total", subtotalColumns: ["Qty", "Amount"] },
+      totals: ["Qty", "Amount"],
     },
     params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
     build(q) {
       return {
-        text: `SELECT (s."StockCode" || ' - ' || s."StockName") AS "StockName", SUM(d."Qty") AS "Qty", d."Price", SUM(d."Amount") AS "Amount"
+        text: `SELECT CASE c."TestFeeType" WHEN 'SHOP' THEN 'Shop' ELSE 'Refund to doctor' END AS "FeeType",
+                (s."StockCode" || ' - ' || s."StockName") AS "StockName", SUM(d."Qty") AS "Qty", d."Price", SUM(d."Amount") AS "Amount"
          FROM "SaleDtl" d JOIN "StockMaster" s ON d."StockCode"::int = s."StockID"
          JOIN "SaleHdr" h ON d."SaleHDRID" = h."SaleID"
-         WHERE s."CategoryID" = 2 AND h."SaleDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
-         GROUP BY s."StockCode", s."StockName", d."Price" LIMIT ${ROW_LIMIT}`,
+         JOIN "CategoryMaster" c ON c."CategoryID" = s."CategoryID"
+         -- Categories marked as a test fee on the Category screen (migration 014).
+         WHERE c."TestFeeType" IS NOT NULL
+           AND h."SaleDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)
+         GROUP BY c."TestFeeType", s."StockCode", s."StockName", d."Price"
+         ORDER BY c."TestFeeType" DESC, s."StockName", d."Price" LIMIT ${ROW_LIMIT}`,
         values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
-      };
-    },
-  },
-  member_usage_count: {
-    label: "Member Usage Count",
-    category: "Sales",
-    print: {
-      orientation: "portrait",
-      columns: [
-        { field: "PatientName", header: "Customer Name" },
-        { field: "memberID", header: "Member Card ID" },
-        { field: "MCount", header: "Member (Count)", type: "int" },
-      ],
-      totals: [],
-    },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "search", type: "text", required: false }],
-    build(q) {
-      const search = opt(q, "search", "");
-      return {
-        // MDY 0025: count each member id's uses once, then match customers
-        // (counting per customer timed out on a year of data).
-        // By the sale's date: web-app sales left the optic row's createdate
-        // blank before Phase 4, so they were never counted.
-        text: `WITH u AS MATERIALIZED (
-           SELECT o.memberid, count(*) AS n FROM "OpticSale" o JOIN "SaleHdr" h ON h."SaleID" = o.salehdrid
-            WHERE o.memberid <> '' AND h."SaleDate"::date BETWEEN $1::date AND $2::date
-            GROUP BY o.memberid)
-         SELECT p."PatientID", p."PatientName", p."memberID", u.n AS "MCount"
-           FROM u JOIN "PatientMaster" p ON p."memberID" = u.memberid AND p."memberID" <> ''
-          WHERE p."PatientName" ILIKE '%' || $3 || '%' OR p."memberID" ILIKE '%' || $3 || '%'
-          ORDER BY u.n DESC LIMIT ${ROW_LIMIT}`,
-        values: [need(q, "fromDate"), need(q, "toDate"), search],
-      };
-    },
-  },
-  member_usage_voucher: {
-    label: "Member Usage Vouchers",
-    category: "Sales",
-    print: {
-      orientation: "portrait",
-      columns: [
-        { field: "SaleCode", header: "Sale Code" },
-        { field: "PatientName", header: "Customer Name" },
-        { field: "Discount", header: "Discount", type: "number" },
-        { field: "TotalAmount", header: "Total Amount", type: "number" },
-        { field: "MemberID", header: "Member Card ID" },
-        { field: "MemberName", header: "Member Name" },
-      ],
-      totals: [],
-    },
-    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "search", type: "text", required: false }],
-    build(q) {
-      const search = opt(q, "search", "");
-      return {
-        text: `SELECT s."SaleCode", p."PatientName", s."TotalAmount", s."Discount", o.memberid AS "MemberID",
-                pm."PatientName" AS "MemberName"
-         FROM "OpticSale" o
-         JOIN "SaleHdr" s ON o.salehdrid = s."SaleID"
-         JOIN "PatientMaster" p ON s."PatientID" = p."PatientID"
-         -- MDY 0025: only sales that used a member card (non-member sales
-         -- matched every customer with a blank id), one owner name per card.
-         LEFT JOIN LATERAL (
-           SELECT x."PatientName" FROM "PatientMaster" x
-            WHERE x."memberID" <> '' AND x."memberID" = o.memberid
-            ORDER BY x."PatientID" LIMIT 1) pm ON true
-         WHERE o.memberid <> '' AND btrim(o.memberid) <> ''
-           AND (s."SaleCode" ILIKE '%' || $1 || '%' OR o.memberid ILIKE '%' || $1 || '%' OR pm."PatientName" ILIKE '%' || $1 || '%')
-           AND s."SaleDate"::date BETWEEN $2::date AND $3::date
-         ORDER BY s."SaleDate" LIMIT ${ROW_LIMIT}`,
-        values: [search, need(q, "fromDate"), need(q, "toDate")],
       };
     },
   },
@@ -482,7 +324,7 @@ const REPORTS = {
     },
   },
   prescription_history: {
-    label: "Patient Prescription (Power History)",
+    label: "Patient Power History Report",
     category: "Sales",
     print: {
       orientation: "landscape",
@@ -1059,7 +901,7 @@ const REPORTS = {
            SELECT h."SaleDate"::date AS d, sum(dt."Amount") AS v
              FROM "SaleHdr" h JOIN "SaleDtl" dt ON h."SaleID" = dt."SaleHDRID"
              JOIN "StockMaster" s ON dt."StockCode"::int = s."StockID"
-            WHERE s."CategoryID" = 2 AND h."SaleDate" >= $1::date AND h."SaleDate" < $2::date + 1 AND ($3::int IS NULL OR h."BranchID" = $3::int)
+            WHERE s."CategoryID" IN (SELECT "CategoryID" FROM "CategoryMaster" WHERE "TestFeeType" = 'REFUND') AND h."SaleDate" >= $1::date AND h."SaleDate" < $2::date + 1 AND ($3::int IS NULL OR h."BranchID" = $3::int)
             GROUP BY 1),
          purchase AS (
            SELECT "PurchaseDate"::date AS d, sum("TotalAmount") AS v FROM "PurchaseHdr"
@@ -1163,7 +1005,7 @@ const REPORTS = {
              COALESCE((SELECT SUM(h."LeftOver") FROM "SaleHdr" h WHERE h."SaleDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)), 0) AS "DEBIT",
              COALESCE((SELECT SUM(h."LeftOver") FROM "PurchaseHdr" h WHERE h."PurchaseDate"::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR h."BranchID" = $3::int)), 0) AS "CREDIT",
              COALESCE((SELECT SUM(dt."Amount") FROM "SaleHdr" h JOIN "SaleDtl" dt ON h."SaleID" = dt."SaleHDRID" JOIN "StockMaster" s ON dt."StockCode"::int = s."StockID"
-               WHERE s."CategoryID" = 2 AND ($3::int IS NULL OR h."BranchID" = $3::int) AND h."SaleDate"::date BETWEEN $1::date AND $2::date), 0) AS "REFUND",
+               WHERE s."CategoryID" IN (SELECT "CategoryID" FROM "CategoryMaster" WHERE "TestFeeType" = 'REFUND') AND ($3::int IS NULL OR h."BranchID" = $3::int) AND h."SaleDate"::date BETWEEN $1::date AND $2::date), 0) AS "REFUND",
              COALESCE((SELECT SUM(amount) FROM "Expense" WHERE status != 'delete' AND expensedate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR branchid = $3::int)), 0) AS "EXPENSE",
              COALESCE((SELECT SUM("TotalAmount") FROM "TransferHdr" WHERE "TransferDate"::date BETWEEN $1::date AND $2::date AND "ToBranchID" = $3 AND "TransferStatus" = 'Done'), 0) AS "TransferIn",
              COALESCE((SELECT SUM("TotalAmount") FROM "TransferHdr" WHERE "TransferDate"::date BETWEEN $1::date AND $2::date AND "FromBranchID" = $3), 0) AS "TransferOut"
@@ -1183,17 +1025,17 @@ const REPORTS = {
            "CREDIT" AS "PurchaseCredits",
            "DAMAGE" AS "DamageStocks",
            ("PRETURN" + "DEBITRETURN") AS "TotalPurchaseIncome",
-           "REFUND" AS "SaleRefunds",
-           ("REFUND" + "SALERETURN" + "DAMAGE") AS "TotalSaleExpenses",
+           0 AS "SaleRefunds",
+           ("SALERETURN" + "DAMAGE") AS "TotalSaleExpenses",
            ("SALE" + "DEBITPAID" + "PRETURN" + "DEBITRETURN") AS "TotalIncome",
            ("PURCHASE" + "CREDITPAID") AS "TotalPurchaseExpenses",
-           ("PURCHASE" + "CREDITPAID" + "SALERETURN" + "DAMAGE" + "REFUND" + "EXPENSE") AS "TotalExpenses",
+           ("PURCHASE" + "CREDITPAID" + "SALERETURN" + "DAMAGE" + "EXPENSE") AS "TotalExpenses",
            ("DEBIT" + "PDEBIT") AS "TotalDebts",
            "CREDIT" AS "TotalCredits",
            "EXPENSE" AS "TotalGeneralExpense",
            "TransferIn" AS "TransferIn",
            "TransferOut" AS "TransferOut",
-           (("SALE" + "DEBITPAID" + "PRETURN" + "DEBITRETURN") + ("DEBIT" + "PDEBIT") - ("PURCHASE" + "CREDITPAID" + "SALERETURN" + "DAMAGE" + "REFUND" + "EXPENSE") + "CREDIT" + "TransferIn" - "TransferOut") AS "NetEarning"
+           (("SALE" + "DEBITPAID" + "PRETURN" + "DEBITRETURN") + ("DEBIT" + "PDEBIT") - ("PURCHASE" + "CREDITPAID" + "SALERETURN" + "DAMAGE" + "EXPENSE") + "CREDIT" + "TransferIn" - "TransferOut") AS "NetEarning"
          FROM raw`,
         values: [fromDate, toDate, branchId],
       };
@@ -1296,8 +1138,79 @@ const REPORTS = {
   // Reports ported from MDY in Phase 4 (sales, customers, stock,
   // profitability, internal control).
   ...MORE_REPORTS,
+  // Was two reports (Member Usage Count + Member Usage Vouchers): each card's
+  // sales under its owner, most used card first; "Times Used" adds up per card.
+  member_usage: {
+    label: "Member Usage Report",
+    category: "Customers",
+    print: {
+      orientation: "portrait",
+      columns: [
+        { field: "SaleDate", header: "Date", type: "date" },
+        { field: "SaleCode", header: "Invoice" },
+        { field: "PatientName", header: "Customer" },
+        { field: "Uses", header: "Times Used", type: "int" },
+        { field: "Discount", header: "Discount", type: "number" },
+        { field: "TotalAmount", header: "Total Amount", type: "number" },
+      ],
+      group: { field: "Member", subtotalLabel: "Member total", subtotalColumns: ["Uses", "Discount", "TotalAmount"] },
+      totals: ["Uses", "Discount", "TotalAmount"],
+    },
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "search", type: "text", required: false }],
+    build(q) {
+      return { 
+        text: `WITH v AS MATERIALIZED (
+    SELECT btrim(o.memberid) AS card, s."SaleID", s."SaleDate", btrim(s."SaleCode") AS "SaleCode", s."PatientID", s."Discount", s."TotalAmount"
+      FROM "OpticSale" o JOIN "SaleHdr" s ON s."SaleID" = o.salehdrid
+     WHERE o.memberid <> '' AND btrim(o.memberid) <> '' AND s."SaleDate"::date BETWEEN $1::date AND $2::date),
+  c AS MATERIALIZED (
+    SELECT u.card, u.n, pm."PatientName" AS owner
+      FROM (SELECT card, count(*) AS n FROM v GROUP BY card) u
+      LEFT JOIN LATERAL (
+        SELECT x."PatientName" FROM "PatientMaster" x
+         WHERE x."memberID" <> '' AND x."memberID" = u.card
+         ORDER BY x."PatientID" LIMIT 1) pm ON true)
+    SELECT concat_ws(' - ', c.card, NULLIF(btrim(c.owner), '')) AS "Member", v."SaleDate", v."SaleCode",
+           p."PatientName", 1 AS "Uses", v."Discount", v."TotalAmount"
+      FROM v JOIN c ON c.card = v.card
+      LEFT JOIN "PatientMaster" p ON p."PatientID" = v."PatientID"
+     WHERE $3::text = '' OR v."SaleCode" ILIKE '%' || $3::text || '%' OR c.card ILIKE '%' || $3::text || '%' OR c.owner ILIKE '%' || $3::text || '%'
+     ORDER BY c.n DESC, c.card, v."SaleDate", v."SaleID" LIMIT ${ROW_LIMIT}`,
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "search", "")] };
+    },
+  },
   // Cash & bank (Phase 5) and accounting (Phase 7): SQL in report_<key>().
   ...FN_REPORTS,
+  cash_receipts_sale: {
+    label: "Cash Receipts (Sales)",
+    category: "Cash & Bank",
+    print: {
+      orientation: "portrait",
+      columns: [
+        { field: "ReceiveDate", header: "Receive Date", type: "date" },
+        { field: "SaleVoucher", header: "Sale Voucher" },
+        { field: "CustomerName", header: "Customer Name" },
+        { field: "CustomerInfo", header: "Customer Info" },
+        { field: "memberID", header: "Member ID" },
+        { field: "Received", header: "Received", type: "number" },
+      ],
+      totals: ["Received"],
+    },
+    params: [{ name: "fromDate", type: "date", required: true }, { name: "toDate", type: "date", required: true }, { name: "branchId", type: "branch", required: false }],
+    build(q) {
+      return {
+        text: `SELECT p.paymentdate AS "ReceiveDate", p.code AS "SaleVoucher", pm."PatientName" AS "CustomerName",
+                (COALESCE(pm."Age",'') || '/' || COALESCE(pm."PhoneNo",'')) AS "CustomerInfo", pm."memberID",
+                p.paidamount AS "Received"
+         FROM "Payment" p JOIN "SaleHdr" h ON h."SaleCode" = p.code
+         JOIN "PatientMaster" pm ON h."PatientID" = pm."PatientID"
+         WHERE (p.tablename = 'SALE' OR p.tablename = 'DEBITPAID')
+           AND p.paymentdate::date BETWEEN $1::date AND $2::date AND ($3::int IS NULL OR p.branchid = $3::int)
+         ORDER BY p.paymentdate LIMIT ${ROW_LIMIT}`,
+        values: [need(q, "fromDate"), need(q, "toDate"), opt(q, "branchId")],
+      };
+    },
+  },
 };
 
 // A report backed by a report_<key>() function returns one jsonb per row.

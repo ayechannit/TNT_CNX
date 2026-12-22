@@ -4,11 +4,13 @@ module.exports = createCrudRouter({
   table: '"CategoryMaster"',
   idColumn: "CategoryID",
   // GroupID: the stock group above this category (migration 009), blank = none.
-  columns: ["CategoryName", "TypeName", "GroupID"],
+  // TestFeeType: SHOP or REFUND (paid on to the doctor) puts its items on
+  // the Test Fees Report; blank = not a test fee.
+  columns: ["CategoryName", "TypeName", "GroupID", "TestFeeType"],
   searchColumns: ["CategoryName"],
   defaultSort: "CategoryName",
   softDelete: true,
   deletePermission: "DeleteCategory",
-  nullIfBlank: ["GroupID"],
+  nullIfBlank: ["GroupID", "TestFeeType"],
   auditColumns: { createUser: "CreateUser", createDate: "CreateDate", updateUser: "UpdateUser", updateDate: "UpdateDate" },
 });

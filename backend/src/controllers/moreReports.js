@@ -588,7 +588,7 @@ const SQL_user_activity_log = `
 
 const MORE_REPORTS = {
   discount_by_invoice: {
-    label: "Discount By Invoice & Remark",
+    label: "Discount Report",
     category: "Sales",
     print: {
       orientation: "landscape",
@@ -695,7 +695,7 @@ const MORE_REPORTS = {
     build: withSql(SQL_sales_by_amount, salesValues),
   },
   sales_by_branch: {
-    label: "Sales By Branch (All Branches)",
+    label: "Sales By Branch",
     category: "Sales",
     print: {
       orientation: "landscape",
@@ -757,7 +757,7 @@ const MORE_REPORTS = {
     build: withSql(SQL_sales_by_date, salesValues),
   },
   sales_by_stock: {
-    label: "Sales By Stock",
+    label: "Sales By Product",
     category: "Sales",
     print: {
       orientation: "landscape",
@@ -898,7 +898,7 @@ const MORE_REPORTS = {
     }),
   },
   customer_aging: {
-    label: "Customer Aging (Unpaid By Age)",
+    label: "Customer Aging",
     category: "Customers",
     print: {
       orientation: "landscape",
