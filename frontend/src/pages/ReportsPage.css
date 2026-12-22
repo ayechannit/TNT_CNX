@@ -276,3 +276,10 @@
 /* "Search in results" box above the report table. */
 .reports-results-meta { display: flex; align-items: center; gap: 12px; }
 .reports-result-search { max-width: 280px; }
+
+/* Phone: tighter cells, and names may wrap so the amounts stay in view. */
+@media (max-width: 720px) {
+  .reports-table-wrap th,
+  .reports-table-wrap td { padding: 6px 6px; }
+  .reports-table-wrap td:not(.num) { white-space: normal; }
+}

@@ -30,6 +30,3 @@
 .ph-more-arrow { width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform 0.15s; }
 .ph-more-arrow.is-open { transform: translateY(2px) rotate(-135deg); }
 @media (prefers-reduced-motion: reduce) { .ph-more-arrow { transition: none; } }
-
-/* CNX has no global .table-scroll: let the wide power table scroll sideways. */
-.power-history .table-scroll { overflow-x: auto; }

@@ -14,6 +14,8 @@ module.exports = async function requireAuth(req, res, next) {
   }
   try {
     req.user = jwt.verify(token, JWT_SECRET);
+    // A refresh token only buys a new sign-in (POST /auth/refresh).
+    if (req.user.typ === "refresh") throw new Error("refresh token");
   } catch {
     return res.status(401).json({ error: "Session expired, please log in again" });
   }

@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { revealOnSmallScreen } from "../lib/revealOnSmallScreen";
 import { api } from "../api/client";
 import PaginationBar from "../components/PaginationBar";
 import SearchableSelect from "../components/SearchableSelect";
@@ -81,7 +82,10 @@ export default function GenericEntityPage({ entityPath, idField, title, columns,
     setError("");
   }
 
+  const formRef = useRef(null);
+
   function selectRow(row) {
+    revealOnSmallScreen(formRef.current);
     if (mode !== "view") return;
     setForm({ ...row });
   }
@@ -198,7 +202,7 @@ export default function GenericEntityPage({ entityPath, idField, title, columns,
         />
       </div>
 
-      <div className="stock-form">
+      <div className="stock-form" ref={formRef}>
         <div className="button-row">
           {canCreate && <button className="btn-secondary" onClick={startNew} disabled={mode !== "view"}>New</button>}
           <button className="btn-secondary" onClick={startEdit} disabled={mode !== "view" || form[idField] === undefined}>Edit</button>

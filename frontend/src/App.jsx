@@ -190,7 +190,7 @@ function App() {
   }, [currentUser, activeTab]);
 
   function handleLogin(result) {
-    persistAuth(result.token, result.user, result.formNames);
+    persistAuth(result.token, result.user, result.formNames, result.refreshToken);
     setCurrentUser(result.user);
   }
 

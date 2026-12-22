@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { revealOnSmallScreen } from "../lib/revealOnSmallScreen";
 import { api } from "../api/client";
 import PaginationBar from "../components/PaginationBar";
 import SearchBox from "../components/SearchBox";
@@ -52,7 +53,10 @@ export default function PromotionPage() {
     api.listEntity("branches", { pageSize: 1000 }).then((r) => setBranches(r.data)).catch(() => setBranches([]));
   }, []);
 
+  const formRef = useRef(null);
+
   async function selectRow(row) {
+    revealOnSmallScreen(formRef.current);
     if (mode !== "view") return;
     setError("");
     try {
@@ -172,7 +176,7 @@ export default function PromotionPage() {
           onPageChange={setPage} onPageSizeChange={(n) => { setPageSize(n); setPage(1); }} />
       </div>
 
-      <div className="stock-form promo-form">
+      <div className="stock-form promo-form" ref={formRef}>
         <div className="button-row">
           <button className="btn-secondary" onClick={startNew} disabled={mode !== "view"}>New</button>
           <button className="btn-secondary" onClick={() => setMode("edit")} disabled={mode !== "view" || !form.PromotionID}>Edit</button>

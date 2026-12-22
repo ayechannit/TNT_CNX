@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { revealOnSmallScreen } from "../lib/revealOnSmallScreen";
 import { api } from "../api/client";
 import PaginationBar from "../components/PaginationBar";
 import SearchBox from "../components/SearchBox";
@@ -77,7 +78,10 @@ export default function CustomerPage() {
     setDuplicate(null);
   }
 
+  const formRef = useRef(null);
+
   function selectRow(row) {
+    revealOnSmallScreen(formRef.current);
     if (mode !== "view") return;
     // The saved eye power lives in its own table; ignore the answer if
     // another row was picked meanwhile.
@@ -280,7 +284,7 @@ export default function CustomerPage() {
         />
       </div>
 
-      <div className="stock-form">
+      <div className="stock-form" ref={formRef}>
         <div className="button-row">
           {can("CreateCustomer") && <button className="btn-secondary" onClick={startNew} disabled={mode !== "view"}>New</button>}
           <button className="btn-secondary" onClick={startEdit} disabled={mode !== "view" || !form.PatientID}>Edit</button>

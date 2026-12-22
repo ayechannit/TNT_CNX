@@ -176,3 +176,14 @@
     margin-top: 2px;
   }
 }
+
+/* Tables never make the page wider than the screen: on a phone a wide
+   table scrolls sideways inside its own box and the rest of the page
+   stays put. (Row "..." menus open fixed to the screen, so the box cannot
+   clip them.) */
+.table-scroll,
+.history-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}

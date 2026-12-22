@@ -466,3 +466,23 @@ tbody tr.selected {
 }
 
 .combine-patient .combine-btn { margin-top: 8px; }
+
+/* Tablet/phone: the edit form wraps under the list - give it the full width
+   instead of leaving it at its narrow desktop size. */
+@media (max-width: 900px) {
+  .stock-form { width: 100%; }
+}
+
+/* A tick box inside a form: keep it small, beside its text (the general
+   ".stock-form input / label" rules would stretch it and upper-case the text). */
+.stock-form .checkbox-label {
+  display: flex;
+  text-transform: none;
+  letter-spacing: normal;
+  font-size: 14px;
+  color: #1a1a1a;
+}
+.stock-form input[type="checkbox"], .stock-form input[type="radio"] {
+  width: auto;
+  padding: 0;
+}

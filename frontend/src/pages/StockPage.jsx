@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { revealOnSmallScreen } from "../lib/revealOnSmallScreen";
 import { api } from "../api/client";
 import PaginationBar from "../components/PaginationBar";
 import SearchableSelect from "../components/SearchableSelect";
@@ -122,7 +123,10 @@ export default function StockPage() {
     setError("");
   }
 
+  const formRef = useRef(null);
+
   function selectRow(row) {
+    revealOnSmallScreen(formRef.current);
     if (mode !== "view") return;
     const needsBarcode = !row.Barcode;
     setForm({
@@ -263,7 +267,7 @@ export default function StockPage() {
         />
       </div>
 
-      <div className="stock-form">
+      <div className="stock-form" ref={formRef}>
         <div className="button-row">
           <button className="btn-secondary" onClick={startNew} disabled={mode !== "view"}>New</button>
           <button className="btn-secondary" onClick={startEdit} disabled={mode !== "view" || !form.StockID}>Edit</button>

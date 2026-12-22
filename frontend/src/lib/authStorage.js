@@ -1,12 +1,31 @@
 const TOKEN_KEY = "mpos-auth-token";
 const USER_KEY = "mpos-auth-user";
 const PERMS_KEY = "mpos-auth-perms";
+const REFRESH_KEY = "mpos-auth-refresh";
 
 export function getToken() {
   try {
     return localStorage.getItem(TOKEN_KEY) || "";
   } catch {
     return "";
+  }
+}
+
+export function getRefreshToken() {
+  try {
+    return localStorage.getItem(REFRESH_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+// Saves the tokens from a sign-in renewal (POST /auth/refresh).
+export function setTokens(token, refreshToken) {
+  try {
+    localStorage.setItem(TOKEN_KEY, token);
+    if (refreshToken) localStorage.setItem(REFRESH_KEY, refreshToken);
+  } catch {
+    // ignore
   }
 }
 
@@ -18,9 +37,11 @@ export function getStoredUser() {
   }
 }
 
-export function setAuth(token, user, permissions = []) {
+export function setAuth(token, user, permissions = [], refreshToken = "") {
   try {
     localStorage.setItem(TOKEN_KEY, token);
+    if (refreshToken) localStorage.setItem(REFRESH_KEY, refreshToken);
+    else localStorage.removeItem(REFRESH_KEY);
     localStorage.setItem(USER_KEY, JSON.stringify(user));
     localStorage.setItem(PERMS_KEY, JSON.stringify(permissions || []));
   } catch {
@@ -86,6 +107,7 @@ export function clearAuth() {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     localStorage.removeItem(PERMS_KEY);
+    localStorage.removeItem(REFRESH_KEY);
   } catch {
     // ignore
   }

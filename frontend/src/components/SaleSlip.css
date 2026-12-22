@@ -179,3 +179,17 @@
     width: 100%;
   }
 }
+
+.sale-slip-status { white-space: nowrap; }
+
+/* Phone: the info table's four cells (label, value, label, value) don't fit
+   side by side - stack them as label/value pairs so nothing is cut off. */
+@media (max-width: 560px) {
+  .sale-slip .slip-info tr {
+    display: grid;
+    grid-template-columns: 92px 1fr;
+    column-gap: 4px;
+  }
+  .sale-slip .slip-info td { display: block; padding: 2px 4px; overflow-wrap: anywhere; }
+  .sale-slip .slip-info .lbl { width: auto; text-align: left; }
+}

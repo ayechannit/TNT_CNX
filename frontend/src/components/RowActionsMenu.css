@@ -40,9 +40,7 @@
 }
 
 .row-actions-dropdown {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
+  position: fixed; /* placed by RowActionsMenu.jsx next to its button */
   background: white;
   border: 1px solid #e2e6e6;
   border-radius: 8px;

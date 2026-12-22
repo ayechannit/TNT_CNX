@@ -1,4 +1,5 @@
-import { getToken, clearAuth } from "../lib/authStorage";
+import { getToken, clearAuth, getRefreshToken, setTokens, setPermissions } from "../lib/authStorage";
+import { createRenewer, tokenExpiresSoon } from "../lib/renewSignIn";
 import { beginRequest, endRequest } from "./loadingBus";
 
 const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:4000/api";
@@ -9,6 +10,36 @@ const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:4000/api";
 // it never blocks unrelated requests - only an exact repeat while pending.
 const inflightRequests = new Map();
 
+// The access token lasts 1 hour. When it has run out, swap the refresh
+// token for a new one and repeat the request once, so users stay signed in
+// until they press Logout.
+const renewSignIn = createRenewer({
+  getRefreshToken,
+  refresh: async (refreshToken) => {
+    const res = await fetch(`${BASE_URL}/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refreshToken }),
+    });
+    return { ok: res.ok, body: await res.json().catch(() => ({})) };
+  },
+  onRenewed: (body) => {
+    setTokens(body.token, body.refreshToken);
+    if (Array.isArray(body.formNames)) setPermissions(body.formNames);
+  },
+});
+
+function send(path, options) {
+  const token = getToken();
+  return fetch(`${BASE_URL}${path}`, {
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    ...options,
+  });
+}
+
 async function request(path, options = {}) {
   const method = (options.method || "GET").toUpperCase();
   const key = `${method} ${path} ${options.body || ""}`;
@@ -17,19 +48,25 @@ async function request(path, options = {}) {
   }
 
   const promise = (async () => {
-    const token = getToken();
     beginRequest();
     try {
-      const res = await fetch(`${BASE_URL}${path}`, {
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        ...options,
-      });
+      // Expired sign-in: renew first (shared by all calls made now) rather
+      // than send a call that will be refused. If renewing fails, the call
+      // below still goes out and the 401 handling decides.
+      if (path !== "/auth/login" && tokenExpiresSoon(getToken())) await renewSignIn();
+      let res = await send(path, options);
       if (res.status === 401 && path !== "/auth/login") {
-        clearAuth();
-        window.dispatchEvent(new Event("mpos-auth-expired"));
+        const renewed = await renewSignIn();
+        if (renewed) {
+          res = await send(path, options);
+        } else if (renewed === null) {
+          // Server unreachable: keep the sign-in, just report this request.
+          throw new Error("Cannot reach the server. Check the internet connection and try again.");
+        }
+        if (res.status === 401) {
+          clearAuth();
+          window.dispatchEvent(new Event("mpos-auth-expired"));
+        }
       }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
