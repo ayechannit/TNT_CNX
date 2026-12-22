@@ -470,3 +470,50 @@
   background: #fdecea;
   border-color: #b71c1c;
 }
+
+/* Member discount (no OTP in CNX - applied automatically) */
+.member-discount-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 16px;
+  padding: 12px;
+  border: 1px solid #e2e6e6;
+  border-radius: 8px;
+  background: #f7f9f9;
+}
+
+.member-self-label {
+  font-weight: 600;
+  color: teal;
+  font-size: 14px;
+}
+
+.member-choose-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.member-applied-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.member-id-pill {
+  padding: 4px 10px;
+  background: teal;
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  border-radius: 999px;
+}
+
+.member-discount-note {
+  color: teal;
+  font-weight: 600;
+  font-size: 13px;
+}

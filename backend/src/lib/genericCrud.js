@@ -16,9 +16,11 @@ const { parsePagination } = require("./pagination");
  *   auditColumns: { createUser, createDate, updateUser, updateDate } - exact column names to stamp,
  *     if this table has them (naming is inconsistent across this legacy schema - omit if the
  *     table has no audit columns at all).
+ *   listFilter: optional (query) => SQL condition string (or null) added to the list's WHERE,
+ *     for fixed filters driven by a query flag. Must not interpolate user input.
  */
 function createCrudRouter(config) {
-  const { table, idColumn, columns, searchColumns = [], filterColumns = [], defaultSort, auditColumns } = config;
+  const { table, idColumn, columns, searchColumns = [], filterColumns = [], defaultSort, auditColumns, listFilter } = config;
   const router = express.Router();
 
   router.get("/", async (req, res, next) => {
@@ -38,6 +40,9 @@ function createCrudRouter(config) {
           where.push(`"${col}" = $${params.length}`);
         }
       }
+
+      const extra = listFilter ? listFilter(req.query) : null;
+      if (extra) where.push(`(${extra})`);
 
       const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
       const countResult = await pool.query(`SELECT COUNT(*) FROM ${table} ${whereSql}`, params);

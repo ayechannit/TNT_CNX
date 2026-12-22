@@ -14,6 +14,7 @@ import LoadingOverlay from "../components/LoadingOverlay";
 import { EyeIcon, EditIcon, PrinterIcon, CheckCircleIcon, UndoIcon, TruckIcon, TrashIcon } from "../components/icons";
 import { todayStr } from "../lib/today";
 import { stockLabel } from "../lib/stockLabel";
+import { MEMBER_DISCOUNT_PERCENT, memberDiscount, effectiveMemberId } from "../lib/memberDiscount";
 import "./StockPage.css";
 import "./UserRolePage.css";
 import "../components/SearchBox.css";
@@ -57,6 +58,14 @@ export default function SalePage() {
   const [customerSearchText, setCustomerSearchText] = useState("");
   const [showAddCustomer, setShowAddCustomer] = useState(false);
 
+  // Member discount (no OTP in CNX): a member customer gets
+  // MEMBER_DISCOUNT_PERCENT off automatically; a non-member can use a chosen
+  // member's card. The amount follows the subtotal until the cashier types
+  // a discount themselves (discountTyped), then it stays as typed.
+  const [chosenMember, setChosenMember] = useState(null); // {value,label,raw}
+  const [savedMemberId, setSavedMemberId] = useState(""); // member card on the sale being edited
+  const [discountTyped, setDiscountTyped] = useState(false);
+
   const [history, setHistory] = useState([]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -85,6 +94,17 @@ export default function SalePage() {
       r.data.map((c) => ({
         value: c.PatientID,
         label: `${c.PatientName}${c.memberID ? " (Member)" : ""}`,
+        raw: c,
+      }))
+    );
+  }
+
+  // Only customers with a member ID can lend their card to a non-member.
+  function loadMemberOptions(q) {
+    return api.listEntity("customers", { q, pageSize: 20, membersOnly: 1 }).then((r) =>
+      r.data.map((c) => ({
+        value: c.PatientID,
+        label: [c.PatientName, c.PhoneNo, `Member: ${c.memberID}`].filter(Boolean).join(" - "),
         raw: c,
       }))
     );
@@ -202,6 +222,10 @@ export default function SalePage() {
       setPatientId(sale.PatientID);
       api.getEntity("customers", sale.PatientID).then(setSelectedCustomer).catch(() => {});
       setDiscount(Number(sale.Discount) || 0);
+      // Keep the saved discount as it is; don't recompute it on edit.
+      setDiscountTyped(true);
+      setChosenMember(null);
+      setSavedMemberId(sale.optic?.memberid || "");
       setTax(Number(sale.Tax) || 0);
       setPaid(Number(sale.Paid) || 0);
       setNote(sale.Note || "");
@@ -235,8 +259,7 @@ export default function SalePage() {
   }
 
   function handleCustomerCreated(customer) {
-    setPatientId(customer.PatientID);
-    setSelectedCustomer(customer);
+    changeCustomer({ value: customer.PatientID, raw: customer });
     setShowAddCustomer(false);
   }
 
@@ -269,6 +292,28 @@ export default function SalePage() {
   }
 
   const itemsTotal = items.reduce((sum, i) => sum + Number(i.qty) * Number(i.price), 0);
+  const isSelfMember = !!selectedCustomer?.memberID;
+  const memberId = effectiveMemberId(selectedCustomer, chosenMember?.raw, savedMemberId);
+
+  useEffect(() => {
+    if (discountTyped) return;
+    setDiscount(memberId ? memberDiscount(itemsTotal) : 0);
+  }, [memberId, itemsTotal, discountTyped]);
+
+  function changeCustomer(opt) {
+    setPatientId(opt ? opt.value : "");
+    setSelectedCustomer(opt ? opt.raw : null);
+    // A different customer: their own membership (or none) decides again.
+    setChosenMember(null);
+    setSavedMemberId("");
+    setDiscountTyped(false);
+  }
+
+  function changeChosenMember(opt) {
+    setChosenMember(opt);
+    setSavedMemberId("");
+    setDiscountTyped(false);
+  }
   const totalAmount = itemsTotal - Number(discount || 0) + Number(tax || 0);
   const leftover = totalAmount - Number(paid || 0);
 
@@ -278,6 +323,9 @@ export default function SalePage() {
     setSelectedCustomer(null);
     setItems([]);
     setDiscount(0);
+    setDiscountTyped(false);
+    setChosenMember(null);
+    setSavedMemberId("");
     setTax(0);
     setPaid(0);
     setNote("");
@@ -304,8 +352,8 @@ export default function SalePage() {
         paid: Number(paid) || 0,
         note,
         items: items.map((i) => ({ stockId: i.stockId, qty: Number(i.qty), price: Number(i.price) })),
-        optic: optic.memberid || optic.deliverydate || optic.sphereod || optic.sphereos
-          ? optic : null,
+        optic: memberId || optic.deliverydate || optic.sphereod || optic.sphereos
+          ? { ...optic, memberid: memberId } : null,
       };
       const result = editingSaleId
         ? await api.updateSale(editingSaleId, body)
@@ -354,7 +402,7 @@ export default function SalePage() {
             <AsyncSearchableSelect
               placeholder="Search a customer by name, phone, or member ID..."
               selected={selectedCustomer ? { value: selectedCustomer.PatientID, label: `${selectedCustomer.PatientName}${selectedCustomer.memberID ? " (Member)" : ""}` } : null}
-              onChange={(opt) => { setPatientId(opt ? opt.value : ""); setSelectedCustomer(opt ? opt.raw : null); }}
+              onChange={changeCustomer}
               onInputChange={setCustomerSearchText}
               noOptionsMessage={() => "No customer found - use \"+ New\" to add one"}
               loadOptions={loadCustomerOptions}
@@ -443,8 +491,36 @@ export default function SalePage() {
             </label>
           </div>
 
+          <div className="member-discount-panel">
+            {!selectedCustomer ? (
+              <span className="muted">Select a customer to see member discount options.</span>
+            ) : isSelfMember ? (
+              <span className="member-self-label">This customer is a member.</span>
+            ) : (
+              <div className="member-choose-row">
+                <span className="field-label-text">Not a member - use another member's discount instead:</span>
+                <AsyncSearchableSelect
+                  placeholder="Search a member by name, phone, or member ID..."
+                  selected={chosenMember}
+                  onChange={changeChosenMember}
+                  loadOptions={loadMemberOptions}
+                />
+              </div>
+            )}
+            {memberId && (
+              <div className="member-applied-row">
+                <span className="member-id-pill">Member ID: {memberId}</span>
+                <span className="member-discount-note">
+                  {discountTyped ? "Discount entered by hand" : `${MEMBER_DISCOUNT_PERCENT}% member discount applied`}
+                </span>
+                {!isSelfMember && (savedMemberId || chosenMember) && (
+                  <button type="button" className="btn-secondary" onClick={() => changeChosenMember(null)}>Remove</button>
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="optic-grid">
-            <label>Member ID<input value={optic.memberid} onChange={(e) => setOptic({ ...optic, memberid: e.target.value })} /></label>
             <label>PD (mm)<input value={optic.pdmm} onChange={(e) => setOptic({ ...optic, pdmm: e.target.value })} /></label>
 
             <label>Sphere OD<input value={optic.sphereod} onChange={(e) => setOptic({ ...optic, sphereod: e.target.value })} /></label>
@@ -473,7 +549,8 @@ export default function SalePage() {
             </div>
             <div className="summary-row">
               <span className="summary-label">Discount</span>
-              <input type="number" className="summary-input" value={discount} onChange={(e) => setDiscount(e.target.value)} />
+              <input type="number" className="summary-input" value={discount}
+                onChange={(e) => { setDiscount(e.target.value); setDiscountTyped(true); }} />
             </div>
             <div className="summary-row">
               <span className="summary-label">Tax</span>
