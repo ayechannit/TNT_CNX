@@ -33,6 +33,13 @@ const SCREEN_PERMISSIONS = [
   { key: "FrmPromotion", label: "Promotions" },
   { key: "FrmSalesTarget", label: "Sales Targets" },
   { key: "FrmDeletedRecords", label: "Deleted Records" },
+  { key: "FrmJournal", label: "Journals" },
+  { key: "FrmChartOfAccounts", label: "Chart of Accounts" },
+  { key: "FrmFixedAsset", label: "Fixed Assets" },
+  { key: "FrmBudget", label: "Budgets" },
+  { key: "FrmBankReconciliation", label: "Bank Reconciliation" },
+  { key: "FrmOpeningBalance", label: "Opening Balances" },
+  { key: "FrmAccountingSettings", label: "Accounting Settings" },
 ];
 
 const REPORT_PERMISSIONS = [

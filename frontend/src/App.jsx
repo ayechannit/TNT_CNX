@@ -23,6 +23,13 @@ import PromotionPage from "./pages/PromotionPage";
 import MoneyAccountPage from "./pages/MoneyAccountPage";
 import CashTransferPage from "./pages/CashTransferPage";
 import PaymentPage from "./pages/PaymentPage";
+import JournalPage from "./pages/JournalPage";
+import ChartOfAccountsPage from "./pages/ChartOfAccountsPage";
+import FixedAssetPage from "./pages/FixedAssetPage";
+import BudgetPage from "./pages/BudgetPage";
+import BankReconciliationPage from "./pages/BankReconciliationPage";
+import OpeningBalancePage from "./pages/OpeningBalancePage";
+import AccountingSettingsPage from "./pages/AccountingSettingsPage";
 import LoginPage from "./pages/LoginPage";
 import GlobalLoadingBar from "./components/GlobalLoadingBar";
 import { getToken, getStoredUser, setAuth as persistAuth, clearAuth, getPermissions, setPermissions, isSuperuser } from "./lib/authStorage";
@@ -83,6 +90,21 @@ const CATEGORIES = [
       { key: "promotion", label: "Promotions", component: PromotionPage, perm: ["FrmPromotion"] },
       { key: "salesTarget", label: "Sales Targets", component: SalesTargetPage, perm: ["FrmSalesTarget"] },
       { key: "deletedRecords", label: "Deleted Records", component: DeletedRecordsPage, perm: ["FrmDeletedRecords"] },
+    ],
+  },
+  // Phase 7: the books. Vouchers post by themselves; these screens are for
+  // everything around them.
+  {
+    key: "accounting",
+    label: "Accounting",
+    tabs: [
+      { key: "journal", label: "Journals", component: JournalPage, perm: ["FrmJournal"] },
+      { key: "chartOfAccounts", label: "Chart of Accounts", component: ChartOfAccountsPage, perm: ["FrmChartOfAccounts"] },
+      { key: "fixedAsset", label: "Fixed Assets", component: FixedAssetPage, perm: ["FrmFixedAsset"] },
+      { key: "budget", label: "Budgets", component: BudgetPage, perm: ["FrmBudget"] },
+      { key: "bankRecon", label: "Bank Reconciliation", component: BankReconciliationPage, perm: ["FrmBankReconciliation"] },
+      { key: "openingBalance", label: "Opening Balances", component: OpeningBalancePage, perm: ["FrmOpeningBalance"] },
+      { key: "accountingSettings", label: "Accounting Settings", component: AccountingSettingsPage, perm: ["FrmAccountingSettings"] },
     ],
   },
   {

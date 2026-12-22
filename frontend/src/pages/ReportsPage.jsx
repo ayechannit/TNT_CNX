@@ -77,6 +77,7 @@ export default function ReportsPage() {
   const [branches, setBranches] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [accounts, setAccounts] = useState([]);
+  const [glAccounts, setGlAccounts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [groups, setGroups] = useState([]);
   const [salesPersons, setSalesPersons] = useState([]);
@@ -101,6 +102,7 @@ export default function ReportsPage() {
     api.listEntity("branches", { pageSize: 1000 }).then((r) => setBranches(r.data)).catch(() => {});
     api.listEntity("suppliers", { pageSize: 1000 }).then((r) => setSuppliers(r.data)).catch(() => {});
     api.listMoneyAccountOptions().then(setAccounts).catch(() => {});
+    api.listGlAccountOptions().then(setGlAccounts).catch(() => {});
     api.getCategories().then((data) => setCategories(data)).catch(() => {});
     api.listEntity("stock-groups", { pageSize: 1000 }).then((r) => setGroups(r.data)).catch(() => {});
     api.listEntity("sales-persons", { pageSize: 1000 }).then((r) => setSalesPersons(r.data)).catch(() => {});
@@ -296,6 +298,16 @@ export default function ReportsPage() {
           value={value}
           onChange={(v) => setParam(p.name, v)}
           options={accounts.map((a) => ({ value: a.AccountID, label: a.Name }))}
+          placeholder="All accounts"
+        />
+      );
+    }
+    if (p.type === "glaccount") {
+      return (
+        <SearchableSelect
+          value={value}
+          onChange={(v) => setParam(p.name, v)}
+          options={glAccounts.map((a) => ({ value: a.AccountID, label: `${a.Code} ${a.Name}` }))}
           placeholder="All accounts"
         />
       );

@@ -32,6 +32,7 @@ const { check: checkPromotion } = require("./controllers/promotionController");
 const moneyAccount = require("./routes/moneyAccount");
 const cashTransferRoutes = require("./routes/cashTransfer");
 const paymentRoutes = require("./routes/payment");
+const accounting = require("./routes/accounting");
 
 const app = express();
 app.use(cors());
@@ -89,10 +90,24 @@ app.get("/api/money-accounts/options", moneyAccount.options);
 app.use("/api/money-accounts", requireScreen(["FrmMoneyAccount"]), moneyAccount.router);
 app.use("/api/cash-transfers", requireScreen(["FrmCashTransfer"]), cashTransferRoutes);
 app.use("/api/payments", requireScreen([]), paymentRoutes);
+// Phase 7: accounting. Account names are read by every accounting screen
+// and the Reports screen; the rest is one setup screen each.
+const ACCOUNTING_SCREENS = ["FrmChartOfAccounts", "FrmJournal", "FrmFixedAsset", "FrmBudget", "FrmAccountingSettings",
+  "FrmOpeningBalance", "FrmBankReconciliation", "FrmReport"];
+app.get("/api/gl-accounts/options", requireScreen(ACCOUNTING_SCREENS), accounting.glOptions);
+app.use("/api/gl-accounts", requireScreen(["FrmChartOfAccounts"]), accounting.glRouter);
+app.use("/api/journals", requireScreen(["FrmJournal"]), accounting.journalRouter);
+app.use("/api/fixed-assets", requireScreen(["FrmFixedAsset"]), accounting.faRouter);
+app.use("/api/budgets", requireScreen(["FrmBudget"]), accounting.budgetRouter);
+app.use("/api/accounting-settings", requireScreen(["FrmAccountingSettings"]), accounting.settingsRouter);
+app.use("/api/opening-balances", requireScreen(["FrmOpeningBalance"]), accounting.openingRouter);
+app.use("/api/bank-recon", requireScreen(["FrmBankReconciliation"]), accounting.bankReconRouter);
 app.use("/api/deleted-records", requireScreen(["FrmDeletedRecords"]), deletedRecordsRoutes);
 app.use("/api/reports", requireScreen(["FrmReport", "FrmSaleReport", "FrmPurchaseReport", "FrmStockAdjustReport"]), reportsRoutes);
 
 app.use((err, req, res, next) => {
+  // A voucher dated in a locked accounting period (migration 013's trigger).
+  if (err && err.code === "ML001") return res.status(400).json({ error: err.message });
   // A 400 raised on purpose (e.g. an unknown money account) is the user's to see.
   if (err.status === 400 && err.expose) return res.status(400).json({ error: err.message });
   console.error(err);
